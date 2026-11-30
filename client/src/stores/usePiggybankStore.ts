@@ -595,9 +595,16 @@ export const usePiggybankStore = defineStore('piggybank', () => {
                 .order('created_at', { ascending: true });
 
             if (error) throw error;
-            const onlyPiggybanks = (data || []).filter(
-                (row: any) => !String(row?.title || '').startsWith('[ASSET]')
-            );
+            const onlyPiggybanks = (data || []).filter((row: any) => {
+                const rawTitle = String(row?.title || '').trim();
+                if (rawTitle.startsWith('[ASSET]')) return false;
+                // Caso haja um ativo de renda variável legado sem metadados '|' (ex: "MXRF11" ou "USDT"), deixa para useAssetsStore converter
+                const plainUpper = rawTitle.toUpperCase();
+                if (!rawTitle.includes('|') && (/^[A-Z]{4}(?:3|4|5|6|11)$/.test(plainUpper) || ['USDT', 'BTC', 'ETH', 'SOL', 'USDC'].includes(plainUpper))) {
+                    return false;
+                }
+                return true;
+            });
             piggybanks.value = enrichWithMeta(onlyPiggybanks);
 
         } catch (error) {

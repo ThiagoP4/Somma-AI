@@ -80,8 +80,8 @@
         }
         await profileStore.fetchProfileData();
 
-        if (filterMode.value === 'invoice' && selectedCardIds.value.length === 0 && profileStore.myCards.length > 0) {
-            selectedCardIds.value = [profileStore.myCards[0].id_payment];
+        if (filterMode.value === 'invoice' && selectedCardIds.value.length === 0 && profileStore.creditCards.length > 0) {
+            selectedCardIds.value = [profileStore.creditCards[0].id_payment];
         }
     });
 
@@ -206,10 +206,10 @@
               </div>
 
               <div v-else class="invoice-selector">
-                <p class="selector-title">Cartões selecionados</p>
+                <p class="selector-title">Cartões de crédito</p>
                 <div class="cards-chips-grid">
                   <div 
-                    v-for="card in profileStore.myCards" 
+                    v-for="card in profileStore.creditCards" 
                     :key="card.id_payment"
                     class="card-chip-item"
                     :class="{ selected: selectedCardIds.includes(card.id_payment) }"
@@ -227,7 +227,7 @@
                     </div>
                   </div>
                 </div>
-                <p v-if="profileStore.myCards.length === 0" class="no-cards-msg">Nenhum cartão cadastrado.</p>
+                <p v-if="profileStore.creditCards.length === 0" class="no-cards-msg">Nenhum cartão de crédito cadastrado.</p>
               </div>
             </div>
           </div>

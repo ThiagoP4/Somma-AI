@@ -125,16 +125,26 @@
     };
   });
 
-  // === 3. CONCENTRAÇÃO DE GASTOS POR CARTÃO ===
+  // === 3. CONCENTRAÇÃO DE GASTOS POR CARTÃO / MÉTODO ===
+  const isDirectPayment = (payment: any): boolean => {
+    if (!payment) return true;
+    const mType = String(payment.method_type || '').trim().toLowerCase();
+    const nick = String(payment.nickname || '').trim().toLowerCase();
+    if (mType === 'pix' || mType === 'débito' || mType === 'debito') return true;
+    if (!mType && (nick === 'pix' || nick.startsWith('pix '))) return true;
+    return false;
+  };
+
   const cardBreakdown = computed(() => {
-    const map = new Map<string, { paymentId: number | null; nickname: string; bank: string; total: number; count: number }>();
+    const map = new Map<string, { paymentId: number | null; nickname: string; bank: string; isDirect: boolean; total: number; count: number }>();
 
     rawInstallmentsMonth.value.forEach((item: any) => {
       const payment = item.fin_purchase?.usr_payment;
       const paymentId = Number(payment?.id_payment || item.fin_purchase?.payment_id || 0) || null;
       const nickname = payment?.nickname || 'Outros / À Vista';
       const bank = payment?.bank_name || 'Geral';
-      const prev = map.get(nickname) || { paymentId, nickname, bank, total: 0, count: 0 };
+      const isDirect = isDirectPayment(payment);
+      const prev = map.get(nickname) || { paymentId, nickname, bank, isDirect, total: 0, count: 0 };
       prev.total += Number(item.value || 0);
       prev.count += 1;
       if (!prev.paymentId && paymentId) prev.paymentId = paymentId;
@@ -150,8 +160,8 @@
       .sort((a, b) => b.total - a.total);
   });
 
-  const openCardInvoiceInRecords = (paymentId: number | null) => {
-    if (!paymentId) {
+  const openCardInvoiceInRecords = (paymentId: number | null, isDirect = false) => {
+    if (!paymentId || isDirect) {
       filterStore.setFilterMode('month');
       router.push('/records');
       return;
@@ -515,13 +525,13 @@
             v-for="c in cardBreakdown"
             :key="c.nickname"
             style="cursor: pointer; padding: 0.55rem 0.65rem; border-radius: 10px; transition: background-color 0.15s ease;"
-            title="Clique para abrir os lançamentos deste cartão em Registros"
-            @click="openCardInvoiceInRecords(c.paymentId)"
+            :title="c.isDirect ? 'Clique para abrir as movimentações do mês em Registros' : 'Clique para abrir a fatura deste cartão em Registros'"
+            @click="openCardInvoiceInRecords(c.paymentId, c.isDirect)"
           >
             <div class="cb-top">
               <div class="cb-info">
                 <strong>{{ c.nickname }}</strong>
-                <span>{{ c.bank }} • {{ c.count }} {{ c.count === 1 ? 'compra' : 'compras' }}</span>
+                <span>{{ c.isDirect ? '⚡ À vista (Pix/Débito)' : `💳 Cartão (${c.bank})` }} • {{ c.count }} {{ c.count === 1 ? 'compra' : 'compras' }}</span>
               </div>
               <div class="cb-values">
                 <strong>{{ formatCurrency(c.total) }}</strong>

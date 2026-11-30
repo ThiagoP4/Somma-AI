@@ -1,6 +1,6 @@
 <script setup lang="ts">    
 
-    import { ref, onMounted, computed, type PropType } from 'vue';
+    import { ref, onMounted, computed, watch, type PropType } from 'vue';
     import { supabase } from '../services/supabase';
     import { PhPlus } from '@phosphor-icons/vue';
     import FormLayout from '../layouts/FormLayout.vue';
@@ -36,9 +36,29 @@
     const isAddingQuickPayment = ref(false);
     const newQuickPaymentNickname = ref('');
     const newQuickPaymentBank = ref('');
+    const newQuickPaymentMethodType = ref<'crédito' | 'pix' | 'débito'>('crédito');
 
     const isInstallment = ref(false);
     const installmentNumber = ref('');
+
+    const selectedPaymentObj = computed(() =>
+        profileStore.myCards.find((c: any) => String(c.id_payment) === String(paymentId.value)) || null
+    );
+
+    const isSelectedPaymentDirect = computed(() => {
+        if (!selectedPaymentObj.value) return false;
+        const mType = String(selectedPaymentObj.value.method_type || '').trim().toLowerCase();
+        const nick = String(selectedPaymentObj.value.nickname || '').trim().toLowerCase();
+        if (mType === 'pix' || mType === 'débito' || mType === 'debito') return true;
+        if (!mType && (nick === 'pix' || nick.startsWith('pix '))) return true;
+        return false;
+    });
+
+    watch(isSelectedPaymentDirect, (isDirect) => {
+        if (isDirect) {
+            isInstallment.value = false;
+        }
+    });
 
     const emit = defineEmits(['close', 'saved']);
     const isEditing = computed(() => !!props.transactionData);
@@ -117,21 +137,20 @@
             await profileStore.savePaymentMethod(
                 newQuickPaymentNickname.value,
                 newQuickPaymentBank.value,
-                'crédito'
+                newQuickPaymentMethodType.value
             );
             
-            // O store já atualiza o myCards internamente no savePaymentMethod
-            // Procuramos o ID do card recém criado pelo nickname (simplificação)
             const newCard = profileStore.myCards.find(c => c.nickname === newQuickPaymentNickname.value);
             if (newCard) paymentId.value = newCard.id_payment;
 
             isAddingQuickPayment.value = false;
             newQuickPaymentNickname.value = '';
             newQuickPaymentBank.value = '';
-            showAlert('Cartão cadastrado!', 'success');
+            newQuickPaymentMethodType.value = 'crédito';
+            showAlert('Método de pagamento cadastrado!', 'success');
         } catch (error) {
             console.error('Erro ao cadastrar pagamento rápido:', error);
-            showAlert('Erro ao cadastrar cartão.', 'error');
+            showAlert('Erro ao cadastrar método de pagamento.', 'error');
         }
     };
 
@@ -357,21 +376,33 @@
                     <div class="select-wrapper">
                         <select v-model="paymentId" class="input-field" :required="!isIncome">
                             <option value="" disabled selected>Selecione o pagamento</option>
-                            <option v-for="card in profileStore.myCards" :key="card.id_payment" :value="card.id_payment">
-                                {{ card.bank_name }} - {{ card.nickname }}
-                            </option>
+                            <optgroup v-if="profileStore.directPaymentMethods.length > 0" label="⚡ Pagamento Instantâneo / À Vista (Pix & Débito)">
+                                <option v-for="card in profileStore.directPaymentMethods" :key="card.id_payment" :value="card.id_payment">
+                                    {{ card.nickname }} ({{ card.bank_name }} • {{ (card.method_type || 'Pix').toUpperCase() }})
+                                </option>
+                            </optgroup>
+                            <optgroup v-if="profileStore.creditCards.length > 0" label="💳 Cartões de Crédito">
+                                <option v-for="card in profileStore.creditCards" :key="card.id_payment" :value="card.id_payment">
+                                    {{ card.bank_name }} - {{ card.nickname }}
+                                </option>
+                            </optgroup>
                         </select>
                     </div>
-                    <button type="button" class="quick-add-btn" @click="isAddingQuickPayment = !isAddingQuickPayment" title="Novo Cartão">
+                    <button type="button" class="quick-add-btn" @click="isAddingQuickPayment = !isAddingQuickPayment" title="Novo Método de Pagamento">
                         <PhPlus size="16" />
                     </button>
 
                     <!-- Overlay Pagamento -->
                     <div v-if="isAddingQuickPayment" class="quick-add-overlay">
-                        <input type="text" v-model="newQuickPaymentNickname" placeholder="Apelido (ex: NuBank)" class="input-field-mini">
+                        <input type="text" v-model="newQuickPaymentNickname" placeholder="Apelido (ex: Pix Nubank, Cartão Inter)" class="input-field-mini">
                         <select v-model="newQuickPaymentBank" class="input-field-mini">
                             <option value="" disabled selected>Instituição...</option>
                             <option v-for="bank in POPULAR_BANKS" :key="bank.id" :value="bank.name">{{ bank.name }}</option>
+                        </select>
+                        <select v-model="newQuickPaymentMethodType" class="input-field-mini">
+                            <option value="crédito">💳 Cartão de Crédito</option>
+                            <option value="pix">⚡ Pix (À vista)</option>
+                            <option value="débito">🏧 Débito (À vista)</option>
                         </select>
                         <div class="overlay-actions">
                             <button type="button" @click="isAddingQuickPayment = false" class="btn-cancel">Cancelar</button>
@@ -381,10 +412,10 @@
                 </div>
             </div>
 
-            <div class="installment-card" v-if="!isIncome">
+            <div class="installment-card" v-if="!isIncome && !isSelectedPaymentDirect">
                 <div class="card-text">
                     <span class="card-title">Compra Parcelada?</span>
-                    <span class="card-subtitle">Divide o valor em parcelas</span>
+                    <span class="card-subtitle">Divide o valor em parcelas na fatura</span>
                 </div>
                 <label class="switch">
                     <input 

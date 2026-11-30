@@ -3,7 +3,7 @@
     import { useProfileStore } from '../../stores/useProfileStore';
     import { useAlertStore } from '../../stores/useAlertStore';
     import ConfirmModal from '../ConfirmModal.vue';
-    import { PhCreditCard, PhPencilSimple, PhTrash, PhPlus } from '@phosphor-icons/vue';
+    import { PhCreditCard, PhPencilSimple, PhTrash, PhPlus, PhLightning } from '@phosphor-icons/vue';
     import { POPULAR_BANKS, getBankLogoUrl } from '../../utils/banks';
 
     const profileStore = useProfileStore();
@@ -21,6 +21,24 @@
     
     const isConfirmingDelete = ref(false);
     const cardToDelete = ref<number | null>(null);
+
+    const isDirectMethod = (card: any): boolean => {
+        const mType = String(card?.method_type || '').trim().toLowerCase();
+        const nick = String(card?.nickname || '').trim().toLowerCase();
+        if (mType === 'pix' || mType === 'débito' || mType === 'debito') return true;
+        if (!mType && (nick === 'pix' || nick.startsWith('pix '))) return true;
+        return false;
+    };
+
+    const formatModalityLabel = (card: any): string => {
+        const mType = String(card?.method_type || '').trim().toLowerCase();
+        const nick = String(card?.nickname || '').trim().toLowerCase();
+        if (mType === 'pix' || (!mType && (nick === 'pix' || nick.startsWith('pix ')))) return 'Pix';
+        if (mType === 'débito' || mType === 'debito') return 'Débito';
+        if (mType === 'vale refeição') return 'Vale Refeição';
+        if (mType === 'vale alimentação') return 'Vale Alimentação';
+        return 'Crédito';
+    };
 
     const handleImageError = (e: Event, fallbackName: string) => {
         const target = e.target as HTMLImageElement;
@@ -133,15 +151,21 @@
                                 class="bank-avatar"
                                 @error="(e) => handleImageError(e, card.bank_name)"
                             />
-                            <div v-else class="bank-fallback">
-                                <PhCreditCard size="18" weight="duotone" />
+                            <div v-else class="bank-fallback" :class="{ 'is-pix': isDirectMethod(card) }">
+                                <PhLightning v-if="isDirectMethod(card)" size="18" weight="fill" />
+                                <PhCreditCard v-else size="18" weight="duotone" />
                             </div>
                             
                             <div class="card-text">
                                 <p class="card-name">{{ card.nickname }}</p>
                                 <div class="card-meta-row">
                                     <span class="card-type">{{ card.bank_name }}</span>
-                                    <span class="cycle-badge" v-if="card.closing_day || card.due_day">
+                                    <span class="modality-badge" :class="isDirectMethod(card) ? 'mod-direct' : 'mod-credit'">
+                                        <PhLightning v-if="isDirectMethod(card)" size="11" weight="fill" />
+                                        <PhCreditCard v-else size="11" weight="fill" />
+                                        {{ formatModalityLabel(card) }}
+                                    </span>
+                                    <span class="cycle-badge" v-if="!isDirectMethod(card) && (card.closing_day || card.due_day)">
                                         <template v-if="card.closing_day">Fecha {{ card.closing_day }}</template>
                                         <template v-if="card.closing_day && card.due_day"> • </template>
                                         <template v-if="card.due_day">Vence {{ card.due_day }}</template>
@@ -316,6 +340,33 @@
         align-items: center;
         justify-content: center;
         flex-shrink: 0;
+    }
+
+    .bank-fallback.is-pix {
+        background: var(--success-bg);
+        color: var(--success-text);
+    }
+
+    .modality-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 1px 7px;
+        border-radius: 6px;
+    }
+
+    .modality-badge.mod-direct {
+        background: rgba(16, 185, 129, 0.14);
+        color: var(--success-text);
+        border: 1px solid rgba(16, 185, 129, 0.28);
+    }
+
+    .modality-badge.mod-credit {
+        background: var(--primary-subtle);
+        color: var(--primary-color);
+        border: 1px solid rgba(99, 102, 241, 0.25);
     }
 
     .card-text {

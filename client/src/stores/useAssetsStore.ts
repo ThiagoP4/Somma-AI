@@ -231,14 +231,76 @@ export const useAssetsStore = defineStore('variableAssets', () => {
                 .from('fin_piggybank')
                 .select('*')
                 .eq('user_id', profileStore.userId)
-                .like('title', `${ASSET_ROW_PREFIX}%`)
                 .order('created_at', { ascending: true });
 
             if (error) throw error;
 
-            const cloudAssets = (data || [])
-                .map(decodePiggyRowToAsset)
-                .filter((a): a is VariableAsset => a !== null);
+            const allRows = data || [];
+            const cloudAssets: VariableAsset[] = [];
+
+            for (const row of allRows) {
+                const rawTitle = String(row?.title || '').trim();
+                if (rawTitle.startsWith(ASSET_ROW_PREFIX)) {
+                    const decoded = decodePiggyRowToAsset(row);
+                    if (decoded) cloudAssets.push(decoded);
+                    continue;
+                }
+
+                // Auto-converte registros legados de Renda Variável / Cripto salvos como cofrinho simples (ex: "MXRF11", "USDT")
+                const plainUpper = rawTitle.toUpperCase();
+                const isB3Ticker = !rawTitle.includes('|') && /^[A-Z]{4}(?:3|4|5|6|11)$/.test(plainUpper);
+                const isCryptoTicker = !rawTitle.includes('|') && ['USDT', 'BTC', 'ETH', 'SOL', 'USDC'].includes(plainUpper);
+
+                if ((isB3Ticker || isCryptoTicker) && profileStore.userId) {
+                    const totalAmt = Number(row.current_amount || 0);
+                    const assetClass: AssetClass = isCryptoTicker
+                        ? 'CRIPTO'
+                        : (plainUpper.endsWith('11') ? 'FII' : 'ACAO');
+                    // Para MXRF11 (~R$ 10,23/cota, 15 cotas = R$ 153,54) ou USDT (~R$ 5,80)
+                    let defaultUnitPrice = totalAmt > 0 ? totalAmt : 10;
+                    let qty = 1;
+                    if (plainUpper === 'MXRF11' && totalAmt > 15) {
+                        qty = Math.max(1, Math.round(totalAmt / 10.236));
+                        defaultUnitPrice = Math.round((totalAmt / qty) * 100) / 100;
+                    } else if (plainUpper === 'USDT' && totalAmt > 0) {
+                        defaultUnitPrice = 5.80;
+                        qty = Math.round((totalAmt / defaultUnitPrice) * 100) / 100;
+                    }
+
+                    const convertedPayload: Omit<VariableAsset, 'id_asset' | 'created_at'> = {
+                        user_id: profileStore.userId,
+                        ticker: plainUpper,
+                        name: plainUpper === 'MXRF11' ? 'Maxi Renda FII' : (plainUpper === 'USDT' ? 'Tether USD' : plainUpper),
+                        asset_class: assetClass,
+                        broker: null,
+                        quantity: qty,
+                        average_price: defaultUnitPrice,
+                        current_price: defaultUnitPrice,
+                        currency: 'BRL',
+                        last_dividend_per_share: plainUpper === 'MXRF11' ? 0.10 : null,
+                        last_dividend_date: null,
+                        staking_apy: null
+                    };
+
+                    const updatedRowPayload = encodeAssetToPiggyRow(convertedPayload, profileStore.userId);
+                    await supabase
+                        .from('fin_piggybank')
+                        .update({
+                            title: updatedRowPayload.title,
+                            current_amount: totalAmt,
+                            target_amount: totalAmt
+                        })
+                        .eq('id_piggybank', row.id_piggybank);
+
+                    const decoded = decodePiggyRowToAsset({
+                        ...row,
+                        title: updatedRowPayload.title,
+                        current_amount: totalAmt,
+                        target_amount: totalAmt
+                    });
+                    if (decoded) cloudAssets.push(decoded);
+                }
+            }
 
             // Se ainda não houver ativos no Supabase, verifica se há ativos no cache local do aparelho e migra para a nuvem
             if (cloudAssets.length === 0 && profileStore.userId) {

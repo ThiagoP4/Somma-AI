@@ -23,6 +23,7 @@ export interface FinanceInstallmentRow {
             id_payment?: number;
             nickname?: string;
             bank_name?: string;
+            method_type?: string | null;
             closing_day?: number | null;
         } | null;
         fin_category?: {
@@ -120,7 +121,7 @@ export const useFinanceStore = defineStore('finance', {
                 let expQuery = supabase
                     .from('fin_installment')
                     .select(
-                        'idInstallment, installmentNumber, value, dueDate, paid, fin_purchase!inner(title, total_installments, payment_id, usr_payment(id_payment, nickname, bank_name, closing_day), fin_category(description, color))'
+                        'idInstallment, installmentNumber, value, dueDate, paid, fin_purchase!inner(title, total_installments, payment_id, usr_payment(id_payment, nickname, bank_name, method_type, closing_day), fin_category(description, color))'
                     )
                     .gte('dueDate', startOfMonth)
                     .lte('dueDate', endOfMonth)

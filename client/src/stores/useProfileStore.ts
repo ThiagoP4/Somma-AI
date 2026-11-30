@@ -16,6 +16,24 @@ export const useProfileStore = defineStore('profile', {
         isLoadingProfile: false,
     }),
 
+    getters: {
+        creditCards: (state) =>
+            state.myCards.filter((c: any) => {
+                const mType = String(c?.method_type || '').trim().toLowerCase();
+                const nick = String(c?.nickname || '').trim().toLowerCase();
+                if (mType === 'pix' || mType === 'débito' || mType === 'debito') return false;
+                if (!mType && (nick === 'pix' || nick.startsWith('pix '))) return false;
+                return true;
+            }),
+
+        directPaymentMethods: (state) =>
+            state.myCards.filter((c: any) => {
+                const mType = String(c?.method_type || '').trim().toLowerCase();
+                const nick = String(c?.nickname || '').trim().toLowerCase();
+                return mType === 'pix' || mType === 'débito' || mType === 'debito' || (!mType && (nick === 'pix' || nick.startsWith('pix ')));
+            }),
+    },
+
     // 2. Os Músculos (Ações que falam direto com o Banco de Dados)
     actions: {
         async fetchProfileData() {

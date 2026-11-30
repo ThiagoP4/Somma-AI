@@ -5,8 +5,8 @@
     import { useAlertStore } from '../stores/useAlertStore';
     import {
         PhWallet, PhTrendUp, PhPlus, PhTrash, PhPencilSimple, PhArrowDownLeft,
-        PhArrowUpRight, PhVault, PhLockKey, PhArrowsClockwise,
-        PhSparkle, PhCheckCircle, PhBank, PhLightning
+        PhArrowUpRight, PhLockKey, PhArrowsClockwise,
+        PhBank
     } from '@phosphor-icons/vue';
     import PiggybankModal from '../components/Piggybank/PiggybankModal.vue';
     import PiggybankTransaction from '../components/Piggybank/PiggybankTransaction.vue';
@@ -156,11 +156,6 @@
         return dateStr;
     };
 
-    const getShareOfPortfolioPct = (amount: number) => {
-        if (totalPatrimonio.value <= 0) return 0;
-        return Math.round((Number(amount || 0) / totalPatrimonio.value) * 100);
-    };
-
     const parseBankTitle = (piggy: Piggybank) => {
         const rawTitle = piggy.title || '';
         if (piggy.bank_name && piggy.bank_name !== 'Outro Banco') {
@@ -213,31 +208,8 @@
 
     const totalPatrimonio = computed(() => totalGuardado.value + totalReservado.value);
 
-    const liquidRatioPct = computed(() => {
-        if (totalPatrimonio.value <= 0) return 50;
-        return Math.round((totalGuardado.value / totalPatrimonio.value) * 100);
-    });
-
-    const estimatedDailyPassiveIncome = computed(() => {
-        return piggybankStore.piggybanks.reduce((acc, p) => acc + getAccountDailyYield(p), 0);
-    });
-
     const estimatedMonthlyPassiveIncome = computed(() => {
         return piggybankStore.piggybanks.reduce((acc, p) => acc + getAccountMonthlyYield(p), 0);
-    });
-
-    const totalAutoEarnedSoFar = computed(() => {
-        return piggybankStore.piggybanks.reduce((acc, p) => acc + Number(p.total_yield_earned || 0), 0);
-    });
-
-    const estimatedYearlyPassiveIncome = computed(() => {
-        return estimatedMonthlyPassiveIncome.value * 12.55; // Juros compostos 12 meses
-    });
-
-    const lockedMaturityTotal = computed(() => {
-        return piggybankStore.piggybanks
-            .filter(p => isLockedUntilMaturity(p))
-            .reduce((acc, curr) => acc + Number(curr.current_amount), 0);
     });
 
     const filteredPiggybanks = computed(() => {
@@ -340,83 +312,25 @@
 
         <div v-if="activeTab === 'cofrinhos'" class="tab-content">
             <template v-if="true">
-                <!-- 1. HERO PORTFOLIO BANNER + 2 BOLSOS -->
-                <section class="wealth-overview-grid">
-                    <!-- Card Principal: Patrimônio Acumulado & Barra de Alocação -->
-                    <div class="wealth-hero-card">
-                        <div class="hero-ambient"></div>
-                        <div class="wealth-hero-top">
-                            <div>
-                                <span class="hero-eyebrow">Patrimônio Consolidado em Bancos</span>
-                                <h2 class="hero-total-val">{{ formatCurrency(totalPatrimonio) }}</h2>
-                            </div>
-                            <div class="yield-pills-stack">
-                                <div class="yield-pill" title="Soma dos rendimentos por dia útil (base 252 dias úteis BCB)">
-                                    <PhSparkle size="14" weight="fill" />
-                                    <span>+{{ formatCurrency(estimatedDailyPassiveIncome) }}/dia útil • +{{ formatCurrency(estimatedMonthlyPassiveIncome) }}/mês</span>
-                                </div>
-                                <div v-if="totalAutoEarnedSoFar > 0" class="auto-credited-pill">
-                                    <PhCheckCircle size="13" weight="fill" />
-                                    <span>+{{ formatCurrency(totalAutoEarnedSoFar) }} já creditados automaticamente no saldo</span>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Barra de Divisão Liquidez vs Reserva Isolada -->
-                        <div class="allocation-block">
-                            <div class="alloc-labels">
-                                <span class="alloc-item">
-                                    <i class="dot dot-emerald"></i>
-                                    Giro / Compõe Saldo ({{ liquidRatioPct }}%)
-                                </span>
-                                <span class="alloc-item">
-                                    <i class="dot dot-indigo"></i>
-                                    Investido / Reserva Isolada ({{ totalPatrimonio > 0 ? 100 - liquidRatioPct : 50 }}%)
-                                </span>
-                            </div>
-                            <div class="alloc-track">
-                                <div class="alloc-fill-emerald" :style="{ width: liquidRatioPct + '%' }"></div>
-                            </div>
-                        </div>
-
-                        <div class="hero-footer-stats">
-                            <div class="hf-item">
-                                <span>Travado até Vencimento (LCI/CDB)</span>
-                                <strong>{{ formatCurrency(lockedMaturityTotal) }}</strong>
-                            </div>
-                            <div class="hf-item">
-                                <span>Projeção de Juros (12 meses)</span>
-                                <strong class="text-success">+ {{ formatCurrency(estimatedYearlyPassiveIncome) }}/ano</strong>
-                            </div>
-                        </div>
+                <!-- 1. RESUMO ENXUTO DO PATRIMÔNIO -->
+                <section class="wealth-summary-bar">
+                    <div class="ws-main">
+                        <span class="ws-eyebrow">Patrimônio em Bancos</span>
+                        <h2 class="ws-total">{{ formatCurrency(totalPatrimonio) }}</h2>
                     </div>
 
-                    <!-- Coluna Direita: Os 2 Bolsos (Liquidez vs. Isolado) -->
-                    <div class="wealth-split-stack">
-                        <div class="split-card">
-                            <div class="split-top">
-                                <div class="split-icon icon-emerald">
-                                    <PhVault size="20" weight="duotone" />
-                                </div>
-                                <div class="split-info">
-                                    <span class="split-lbl">Disponível em Conta (Compõe Saldo)</span>
-                                    <h3 class="split-val">{{ formatCurrency(totalGuardado) }}</h3>
-                                </div>
-                            </div>
-                            <p class="split-desc">Soma automaticamente ao seu Saldo Disponível na Visão Geral</p>
+                    <div class="ws-stats-row">
+                        <div class="ws-stat">
+                            <span class="ws-lbl">Rendimento Estimado</span>
+                            <strong class="ws-val text-success">+{{ formatCurrency(estimatedMonthlyPassiveIncome) }}/mês</strong>
                         </div>
-
-                        <div class="split-card">
-                            <div class="split-top">
-                                <div class="split-icon icon-indigo">
-                                    <PhLockKey size="20" weight="duotone" />
-                                </div>
-                                <div class="split-info">
-                                    <span class="split-lbl">Patrimônio Reservado (CDB / LCI / Caixinhas)</span>
-                                    <h3 class="split-val">{{ formatCurrency(totalReservado) }}</h3>
-                                </div>
-                            </div>
-                            <p class="split-desc">Capital protegido fora do orçamento operacional do mês</p>
+                        <div class="ws-stat" v-if="totalGuardado > 0">
+                            <span class="ws-lbl">Compõe Saldo</span>
+                            <strong class="ws-val">{{ formatCurrency(totalGuardado) }}</strong>
+                        </div>
+                        <div class="ws-stat">
+                            <span class="ws-lbl">Reserva Isolada</span>
+                            <strong class="ws-val">{{ formatCurrency(totalReservado) }}</strong>
                         </div>
                     </div>
                 </section>
@@ -434,7 +348,7 @@
                         :class="piggy.composes_balance ? 'card-liquid' : 'card-isolated'"
                         :style="{ borderTop: `3px solid ${getBankBrandColor(piggy.bank_name || piggy.title)}` }"
                     >
-                        <!-- Cabeçalho do Banco / Produto -->
+                        <!-- Cabeçalho do Banco / Produto + Ações Rápidas -->
                         <div class="piggy-header">
                             <div class="piggy-title-area">
                                 <img
@@ -453,6 +367,13 @@
                                 </div>
                             </div>
                             <div class="piggy-header-actions">
+                                <button
+                                    class="icon-btn sync-btn"
+                                    @click="reconcilingId = reconcilingId === piggy.id_piggybank ? null : piggy.id_piggybank; if (reconcilingId) startReconcile(piggy)"
+                                    title="Atualizar saldo conforme o app do banco"
+                                >
+                                    <PhArrowsClockwise size="16" />
+                                </button>
                                 <button class="icon-btn edit-btn" @click="openEditModal(piggy)" title="Editar conta/aplicação">
                                     <PhPencilSimple size="16" />
                                 </button>
@@ -462,7 +383,7 @@
                             </div>
                         </div>
 
-                        <!-- Badges Técnicas da Aplicação: Indexador/Taxa + Liquidez + Compõe Saldo -->
+                        <!-- Tag Essencial (Taxa + Vencimento ou Compõe Saldo) -->
                         <div class="financial-badges-row">
                             <span class="fin-badge badge-rate">
                                 <PhTrendUp size="12" weight="bold" />
@@ -470,157 +391,75 @@
                             </span>
 
                             <span
-                                class="fin-badge"
-                                :class="piggy.liquidity === 'maturity' ? 'badge-locked-date' : 'badge-daily'"
+                                v-if="piggy.liquidity === 'maturity'"
+                                class="fin-badge badge-locked-date"
                             >
-                                <PhLockKey v-if="piggy.liquidity === 'maturity'" size="12" weight="fill" />
-                                <PhLightning v-else size="12" weight="fill" />
-                                {{
-                                    piggy.liquidity === 'maturity'
-                                        ? `Trava: ${formatMaturityDate(piggy.maturity_date)}`
-                                        : 'Liquidez Diária'
-                                }}
+                                <PhLockKey size="12" weight="fill" />
+                                Vence {{ formatMaturityDate(piggy.maturity_date) }}
                             </span>
 
-                            <span
-                                class="fin-badge"
-                                :class="
-                                    piggybankStore.isTaxExemptProduct(piggy)
-                                        ? 'badge-composes'
-                                        : (piggybankStore.hasCalibratedTaxRate(piggy) ? 'badge-calibrated' : 'badge-daily')
-                                "
-                                :title="
-                                    piggybankStore.hasCalibratedTaxRate(piggy)
-                                        ? 'Alíquota efetiva (IR + IOF) aprendida e calibrada pelas suas conciliações'
-                                        : 'Estimativa padrão pela tabela regressiva de IR'
-                                "
-                            >
-                                {{
-                                    piggybankStore.isTaxExemptProduct(piggy)
-                                        ? 'Isento de IR'
-                                        : (piggybankStore.hasCalibratedTaxRate(piggy)
-                                            ? `🎯 IR/IOF Calibrado: ${piggybankStore.getEstimatedIrRatePct(piggy).toFixed(1).replace('.', ',')}%`
-                                            : `IR ~${piggybankStore.getEstimatedIrRatePct(piggy).toString().replace('.', ',')}%`)
-                                }}
-                            </span>
-
-                            <span class="fin-badge" :class="piggy.composes_balance ? 'badge-composes' : 'badge-isolated'">
-                                {{ piggy.composes_balance ? 'Compõe Saldo' : 'Reserva Isolada' }}
+                            <span v-if="piggy.composes_balance" class="fin-badge badge-composes">
+                                Compõe Saldo
                             </span>
                         </div>
 
-                        <!-- Valor Principal & Barra de Alocação / Meta -->
+                        <!-- Valor Principal & Rendimento Mensal Limpo -->
                         <div class="piggy-balance-area">
                             <div class="amount-row">
                                 <h3 class="piggy-amount">{{ formatCurrency(piggy.current_amount) }}</h3>
                                 <span
-                                    v-if="Number(piggy.target_amount) > 0"
-                                    class="pct-ring"
-                                    :class="{ completed: calculateProgress(piggy.current_amount, piggy.target_amount) >= 100 }"
+                                    v-if="getAccountMonthlyYield(piggy, true) > 0"
+                                    class="yield-inline-badge"
+                                    :title="`+` + formatCurrency(getAccountDailyYield(piggy, true)) + `/dia útil (líquido)`"
                                 >
-                                    <PhCheckCircle v-if="calculateProgress(piggy.current_amount, piggy.target_amount) >= 100" size="13" weight="fill" />
-                                    {{ calculateProgress(piggy.current_amount, piggy.target_amount) }}% da meta
-                                </span>
-                                <span v-else class="pct-ring">
-                                    {{ getShareOfPortfolioPct(piggy.current_amount) }}% da carteira
+                                    +{{ formatCurrency(getAccountMonthlyYield(piggy, true)) }}/mês
                                 </span>
                             </div>
 
-                            <!-- Barra de Progresso -->
-                            <div class="progress-bar">
-                                <div
-                                    class="progress-fill"
-                                    :style="{
-                                        width: (Number(piggy.target_amount) > 0
-                                            ? calculateProgress(piggy.current_amount, piggy.target_amount)
-                                            : getShareOfPortfolioPct(piggy.current_amount)) + '%',
-                                        backgroundColor: getBankBrandColor(piggy.bank_name || piggy.title)
-                                    }"
-                                ></div>
-                            </div>
-
-                            <!-- Quadro Técnico de 3 Colunas (Líquido de IR) -->
-                            <div class="piggy-metrics-box">
-                                <div class="pm-col">
-                                    <span class="pm-lbl">{{ Number(piggy.target_amount) > 0 ? 'Alvo / Meta' : 'Vencimento' }}</span>
-                                    <strong class="pm-val">
-                                        {{
-                                            Number(piggy.target_amount) > 0
-                                                ? formatCurrency(piggy.target_amount)
-                                                : (piggy.liquidity === 'maturity' ? formatMaturityDate(piggy.maturity_date) : 'Livre (D+0)')
-                                        }}
-                                    </strong>
+                            <!-- Barra de Meta (apenas quando o usuário definiu uma meta real > 0) -->
+                            <template v-if="Number(piggy.target_amount) > 0">
+                                <div class="progress-bar">
+                                    <div
+                                        class="progress-fill"
+                                        :style="{
+                                            width: calculateProgress(piggy.current_amount, piggy.target_amount) + '%',
+                                            backgroundColor: getBankBrandColor(piggy.bank_name || piggy.title)
+                                        }"
+                                    ></div>
                                 </div>
-                                <div class="pm-col">
-                                    <span class="pm-lbl">Líquido / Dia Útil</span>
-                                    <strong class="pm-val text-success" :title="`Bruto: +${formatCurrency(getAccountDailyYield(piggy, false))}/dia`">
-                                        +{{ formatCurrency(getAccountDailyYield(piggy, true)) }}/dia
-                                    </strong>
+                                <div class="goal-caption-row">
+                                    <span>Meta: {{ formatCurrency(piggy.target_amount) }}</span>
+                                    <span>{{ calculateProgress(piggy.current_amount, piggy.target_amount) }}%</span>
                                 </div>
-                                <div class="pm-col align-right">
-                                    <span class="pm-lbl">Líquido / Mês</span>
-                                    <strong class="pm-val text-success" :title="`Bruto: +${formatCurrency(getAccountMonthlyYield(piggy, false))}/mês`">
-                                        +{{ formatCurrency(getAccountMonthlyYield(piggy, true)) }}/mês
-                                    </strong>
+                            </template>
+
+                            <!-- Edição Rápida do Saldo (só aparece quando clicado no botão de sincronizar) -->
+                            <div v-if="reconcilingId === piggy.id_piggybank" class="reconcile-inline-box">
+                                <label>Saldo atual no app ({{ parseBankTitle(piggy).bankName }}):</label>
+                                <div class="reconcile-input-row">
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        v-model.number="reconcileInputAmount"
+                                        @keyup.enter="confirmReconcile(piggy)"
+                                    />
+                                    <button class="btn-reconcile-confirm" @click="confirmReconcile(piggy)">
+                                        Salvar
+                                    </button>
+                                    <button class="btn-reconcile-cancel" @click="reconcilingId = null">
+                                        ✕
+                                    </button>
                                 </div>
-                            </div>
 
-                            <!-- Atualização Simples de Saldo Real conforme o App do Banco -->
-                            <div class="reconcile-section">
-                                <template v-if="reconcilingId === piggy.id_piggybank">
-                                    <div class="reconcile-inline-box">
-                                        <label>Saldo real agora no app do {{ parseBankTitle(piggy).bankName }} (R$):</label>
-                                        <div class="reconcile-input-row">
-                                            <input
-                                                type="number"
-                                                step="0.01"
-                                                min="0"
-                                                v-model.number="reconcileInputAmount"
-                                                @keyup.enter="confirmReconcile(piggy)"
-                                            />
-                                            <button class="btn-reconcile-confirm" @click="confirmReconcile(piggy)">
-                                                Salvar
-                                            </button>
-                                            <button class="btn-reconcile-cancel" @click="reconcilingId = null">
-                                                ✕
-                                            </button>
-                                        </div>
-
-                                        <div v-if="getReconcileDiff(piggy) > 0" class="calibration-learned-preview">
-                                            Rendimento real detectado: <strong>+{{ formatCurrency(getReconcileDiff(piggy)) }}</strong>
-                                        </div>
-
-                                        <label v-if="getReconcileDiff(piggy) > 0" class="proventos-sync-checkbox">
-                                            <input type="checkbox" v-model="syncToMonthlyProventos" />
-                                            <span>Somar <strong>+{{ formatCurrency(getReconcileDiff(piggy)) }}</strong> nos <strong>Proventos</strong> deste mês</span>
-                                        </label>
-                                    </div>
-                                </template>
-
-                                <template v-else>
-                                    <div class="yield-footer-row">
-                                        <span v-if="Number(piggy.total_yield_earned) > 0" class="earned-tag">
-                                            <PhSparkle size="12" weight="fill" />
-                                            Rendimentos registrados: <strong>+{{ formatCurrency(Number(piggy.total_yield_earned)) }}</strong>
-                                        </span>
-                                        <span v-else class="earned-tag muted">
-                                            Projeção apenas informativa
-                                        </span>
-                                        <button
-                                            type="button"
-                                            class="btn-quick-reconcile"
-                                            @click="startReconcile(piggy)"
-                                            title="Informe o saldo real que aparece no app do banco para atualizar"
-                                        >
-                                            <PhArrowsClockwise size="12" weight="bold" />
-                                            Atualizar Saldo do Banco
-                                        </button>
-                                    </div>
-                                </template>
+                                <label v-if="getReconcileDiff(piggy) > 0" class="proventos-sync-checkbox">
+                                    <input type="checkbox" v-model="syncToMonthlyProventos" />
+                                    <span>Lançar <strong>+{{ formatCurrency(getReconcileDiff(piggy)) }}</strong> em <strong>Proventos</strong></span>
+                                </label>
                             </div>
                         </div>
 
-                        <!-- Botões de Ação (Resgate bloqueado se estiver travado até a data de validade) -->
+                        <!-- Botões de Ação -->
                         <div class="piggy-buttons">
                             <button class="btn-action deposit" @click="openTransactionModal(piggy, 'deposit')">
                                 <PhArrowDownLeft size="16" weight="bold" />
@@ -631,7 +470,7 @@
                                 :class="{ 'is-locked-maturity': isLockedUntilMaturity(piggy) }"
                                 :disabled="isLockedUntilMaturity(piggy)"
                                 @click="openTransactionModal(piggy, 'withdraw')"
-                                :title="isLockedUntilMaturity(piggy) ? `Resgate travado até o vencimento em ${formatMaturityDate(piggy.maturity_date)}` : 'Resgatar valor'"
+                                :title="isLockedUntilMaturity(piggy) ? `Resgate travado até ${formatMaturityDate(piggy.maturity_date)}` : 'Resgatar valor'"
                             >
                                 <PhLockKey v-if="isLockedUntilMaturity(piggy)" size="15" weight="fill" />
                                 <PhArrowUpRight v-else size="16" weight="bold" />
@@ -645,8 +484,8 @@
                         <div class="ghost-circle">
                             <PhPlus size="22" weight="bold" />
                         </div>
-                        <strong>Adicionar Conta ou Aplicação</strong>
-                        <span>Cadastre saldos em bancos, CDBs, RDBs, LCI/LCA prefixadas ou pós-fixadas na sua Carteira Digital</span>
+                        <strong>Nova Conta ou Caixinha</strong>
+                        <span>Cadastrar saldo bancário, CDB ou LCI/LCA</span>
                     </button>
                 </div>
 
@@ -1020,188 +859,67 @@
         gap: 1.5rem;
     }
 
-    /* === 1. HERO PORTFOLIO BANNER + 2 BOLSOS === */
-    .wealth-overview-grid {
-        display: grid;
-        grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
-        gap: 1.25rem;
-    }
-
-    .wealth-hero-card {
-        position: relative;
-        overflow: hidden;
+    /* === 1. BARRA ENXUTA DE RESUMO DO PATRIMÔNIO === */
+    .wealth-summary-bar {
         background: var(--card-highlight-bg);
         border: 1px solid var(--card-highlight-border);
-        border-radius: 18px;
-        padding: 1.75rem;
+        border-radius: 16px;
+        padding: 1.25rem 1.5rem;
         display: flex;
-        flex-direction: column;
         justify-content: space-between;
-        gap: 1.35rem;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 1.25rem;
         box-shadow: var(--shadow-sm);
     }
 
-    .hero-ambient {
-        position: absolute;
-        top: -90px;
-        right: -60px;
-        width: 280px;
-        height: 280px;
-        border-radius: 50%;
-        background: radial-gradient(circle, rgba(99, 102, 241, 0.2) 0%, transparent 70%);
-        pointer-events: none;
-    }
-
-    .wealth-hero-top {
+    .ws-main {
         display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        flex-wrap: wrap;
-        gap: 1rem;
-        position: relative;
-        z-index: 1;
+        flex-direction: column;
+        gap: 0.2rem;
     }
 
-    .hero-eyebrow {
-        display: block;
-        font-size: 0.78rem;
+    .ws-eyebrow {
+        font-size: 0.75rem;
         font-weight: 600;
         text-transform: uppercase;
         letter-spacing: 0.05em;
         color: var(--card-highlight-title);
-        margin-bottom: 0.35rem;
     }
 
-    .hero-total-val {
+    .ws-total {
         margin: 0;
-        font-size: 2.45rem;
+        font-size: 2rem;
         font-weight: 800;
         letter-spacing: -0.03em;
         color: var(--card-highlight-text);
         font-feature-settings: "tnum";
     }
 
-    .yield-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        background: var(--success-bg);
-        color: var(--success-text);
-        border: 1px solid rgba(16, 185, 129, 0.28);
-        padding: 5px 11px;
-        border-radius: 99px;
-        font-size: 0.76rem;
-        font-weight: 700;
-        font-feature-settings: "tnum";
-    }
-
-    .allocation-block {
+    .ws-stats-row {
         display: flex;
-        flex-direction: column;
-        gap: 0.5rem;
-        position: relative;
-        z-index: 1;
-    }
-
-    .alloc-labels {
-        display: flex;
-        justify-content: space-between;
-        font-size: 0.76rem;
-        font-weight: 600;
-        color: var(--text-secondary);
-    }
-
-    .alloc-item {
-        display: inline-flex;
         align-items: center;
-        gap: 6px;
+        flex-wrap: wrap;
+        gap: 1.75rem;
     }
 
-    .dot {
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        display: inline-block;
-    }
-
-    .dot-emerald { background: #10B981; }
-    .dot-indigo { background: #6366F1; }
-
-    .alloc-track {
-        width: 100%;
-        height: 9px;
-        border-radius: 99px;
-        background: #6366F1;
-        overflow: hidden;
-    }
-
-    .alloc-fill-emerald {
-        height: 100%;
-        background: #10B981;
-        transition: width 0.4s ease;
-    }
-
-    .hero-footer-stats {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 1rem;
-        padding-top: 1rem;
-        border-top: 1px solid var(--border-color);
-        position: relative;
-        z-index: 1;
-    }
-
-    .hf-item {
+    .ws-stat {
         display: flex;
         flex-direction: column;
         gap: 2px;
     }
 
-    .hf-item span {
-        font-size: 0.72rem;
+    .ws-lbl {
+        font-size: 0.74rem;
+        font-weight: 500;
         color: var(--text-secondary);
     }
 
-    .hf-item strong {
-        font-size: 0.875rem;
+    .ws-val {
+        font-size: 1.1rem;
+        font-weight: 700;
         color: var(--text-primary);
         font-feature-settings: "tnum";
-    }
-
-    /* Coluna Direita do Topo */
-    .wealth-split-stack {
-        display: flex;
-        flex-direction: column;
-        gap: 1rem;
-    }
-
-    .split-card {
-        flex: 1;
-        background: var(--bg-card);
-        border: 1px solid var(--border-color);
-        border-radius: 16px;
-        padding: 1.25rem 1.4rem;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        gap: 0.5rem;
-        box-shadow: var(--shadow-sm);
-    }
-
-    .split-top {
-        display: flex;
-        align-items: center;
-        gap: 0.9rem;
-    }
-
-    .split-icon {
-        width: 42px;
-        height: 42px;
-        border-radius: 11px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
     }
 
     .icon-emerald {
@@ -1214,31 +932,32 @@
         color: var(--primary-color);
     }
 
-    .split-info {
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
+    .icon-btn.sync-btn:hover {
+        color: var(--success-text);
+        background: var(--success-bg);
     }
 
-    .split-lbl {
-        font-size: 0.78rem;
-        font-weight: 600;
-        color: var(--text-secondary);
-    }
-
-    .split-val {
-        margin: 0;
-        font-size: 1.45rem;
-        font-weight: 800;
-        color: var(--text-primary);
-        letter-spacing: -0.02em;
+    .yield-inline-badge {
+        display: inline-flex;
+        align-items: center;
+        background: var(--success-bg);
+        color: var(--success-text);
+        border: 1px solid rgba(16, 185, 129, 0.25);
+        font-weight: 700;
+        font-size: 0.75rem;
+        padding: 3px 9px;
+        border-radius: 99px;
         font-feature-settings: "tnum";
     }
 
-    .split-desc {
-        margin: 0;
-        font-size: 0.75rem;
-        color: var(--text-muted);
+    .goal-caption-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 0.72rem;
+        color: var(--text-secondary);
+        font-weight: 500;
+        font-feature-settings: "tnum";
     }
 
     /* === 2. GRID DE CONTAS & CAIXINHAS === */

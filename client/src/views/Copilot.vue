@@ -86,7 +86,7 @@
 
             const { data: allExp } = await supabase
                 .from('fin_installment')
-                .select('value, dueDate, installmentNumber, fin_purchase ( payment_id, total_installments, usr_payment ( id_payment, closing_day ), fin_category ( description ) )')
+                .select('value, dueDate, installmentNumber, fin_purchase ( payment_id, total_installments, usr_payment ( id_payment, nickname, method_type, closing_day ), fin_category ( description ) )')
                 .gte('dueDate', startWindow)
                 .lte('dueDate', endWindow);
 
@@ -121,7 +121,11 @@
                 const key = `${d.getFullYear()}-${d.getMonth()}`;
 
                 if (key === currentMonthKey) {
-                    const isCreditCard = Boolean(item?.fin_purchase?.payment_id || item?.fin_purchase?.usr_payment);
+                    const pmt = item?.fin_purchase?.usr_payment;
+                    const mType = String(pmt?.method_type || '').trim().toLowerCase();
+                    const nick = String(pmt?.nickname || '').trim().toLowerCase();
+                    const isDirectMethod = mType === 'pix' || mType === 'débito' || mType === 'debito' || (!mType && (nick === 'pix' || nick.startsWith('pix ')));
+                    const isCreditCard = Boolean((item?.fin_purchase?.payment_id || pmt) && !isDirectMethod);
                     if (isCreditCard) {
                         creditCardTotal += val;
                     } else {

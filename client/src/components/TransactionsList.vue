@@ -1,6 +1,6 @@
 <script setup lang="ts">
     import { computed, ref } from 'vue';
-    import { PhArrowUpRight, PhPencilSimple, PhTrash, PhCheckCircle, PhClock, PhCreditCard, PhReceipt } from '@phosphor-icons/vue';
+    import { PhArrowUpRight, PhPencilSimple, PhTrash, PhCheckCircle, PhClock, PhCreditCard, PhReceipt, PhLightning } from '@phosphor-icons/vue';
     import ConfirmModal from './ConfirmModal.vue';
 
     const props = defineProps<{
@@ -123,6 +123,15 @@
         };
     };
 
+    const isDirectPaymentMethod = (payment: any): boolean => {
+        if (!payment) return false;
+        const mType = String(payment.method_type || '').trim().toLowerCase();
+        const nick = String(payment.nickname || '').trim().toLowerCase();
+        if (mType === 'pix' || mType === 'débito' || mType === 'debito') return true;
+        if (!mType && (nick === 'pix' || nick.startsWith('pix '))) return true;
+        return false;
+    };
+
     const isConfirmingDelete = ref(false);
     const itemToDelete = ref<number | string | null>(null);
 
@@ -186,8 +195,13 @@
                         <span v-if="item.installmentBadge" class="installment-pill">
                             {{ item.installmentBadge }}
                         </span>
-                        <span v-if="item.payment?.nickname" class="payment-tag">
-                            <PhCreditCard size="12" weight="fill" />
+                        <span
+                            v-if="item.payment?.nickname"
+                            class="payment-tag"
+                            :class="{ 'is-pix-tag': isDirectPaymentMethod(item.payment) }"
+                        >
+                            <PhLightning v-if="isDirectPaymentMethod(item.payment)" size="12" weight="fill" />
+                            <PhCreditCard v-else size="12" weight="fill" />
                             {{ item.payment.nickname }}
                         </span>
                         <span class="date-text">{{ toDate(item.date) }}</span>
@@ -392,6 +406,13 @@
         color: var(--text-secondary);
         font-weight: 500;
         font-size: 0.72rem;
+    }
+
+    .payment-tag.is-pix-tag {
+        background-color: rgba(16, 185, 129, 0.12);
+        border-color: rgba(16, 185, 129, 0.28);
+        color: var(--success-text);
+        font-weight: 600;
     }
 
     .date-text {

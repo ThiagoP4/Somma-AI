@@ -20,7 +20,7 @@
     const piggybankStore = usePiggybankStore();
     const filterStore = useFilterStore();
     const financeStore = useFinanceStore();
-    const { userName, myCards } = storeToRefs(profileStore);
+    const { userName, myCards, creditCards } = storeToRefs(profileStore);
     const { selectedMonth, selectedYear, filterMode, selectedCardIds } = storeToRefs(filterStore);
 
     const totalIncome = ref(0);
@@ -307,10 +307,10 @@
                         <PhCreditCard size="15" /> Gerenciar
                     </button>
                 </div>
-                <div class="cards-scroll-container" v-if="myCards.length > 0">
+                <div class="cards-scroll-container" v-if="creditCards.length > 0">
                     <div
                         class="credit-card-mockup"
-                        v-for="card in myCards"
+                        v-for="card in creditCards"
                         :key="card.id_payment"
                         :style="{ background: getBankGradient(card.bank_name || card.nickname) }"
                         @click="openCardShowcase(card)"
@@ -330,7 +330,7 @@
                     </div>
                 </div>
                 <div v-else class="empty-box">
-                    <p>Nenhum cartão cadastrado</p>
+                    <p>Nenhum cartão de crédito cadastrado</p>
                     <button class="btn-outline" @click="$router.push('/profile')">
                         <PhCreditCard size="16" /> Adicionar cartão
                     </button>              

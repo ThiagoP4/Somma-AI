@@ -38,6 +38,7 @@
         payment?: {
             nickname: string;
             bank_name?: string;
+            method_type?: string | null;
             closing_day?: number;
         } | null;
     }
@@ -336,7 +337,7 @@
                         total_installments,
                         categoryId,
                         payment_id,
-                        usr_payment(nickname, bank_name, closing_day),
+                        usr_payment(nickname, bank_name, method_type, closing_day),
                         fin_category(description, color)
                     )
                 `);
