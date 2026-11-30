@@ -36,7 +36,15 @@ const isNewerSemver = (remoteVer: string, localVer: string): boolean => {
     return false;
 };
 
-// Em navegadores mobile / PWA, verifica se um novo deploy saiu e PERGUNTA antes de atualizar
+// Detecta se está rodando em dispositivo móvel (celular/tablet) ou como PWA instalado
+const isMobileOrPwa = (): boolean => {
+    if (typeof window === 'undefined') return false;
+    const isPwaStandalone = window.matchMedia?.('(display-mode: standalone)').matches || (window.navigator as any)?.standalone === true;
+    const isMobileViewport = window.matchMedia?.('(max-width: 900px)').matches || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+    return isPwaStandalone || isMobileViewport;
+};
+
+// No PC (Desktop Web), atualiza silenciosamente quando sai um novo build; no Mobile/PWA, mostra o popup perguntando
 const checkWebVersion = async () => {
     if (Capacitor.isNativePlatform() || import.meta.env.DEV) return;
     try {
@@ -44,6 +52,15 @@ const checkWebVersion = async () => {
         if (!res.ok) return;
         const data = await res.json();
         if (data?.buildId && currentBuildId && data.buildId !== currentBuildId) {
+            if (!isMobileOrPwa()) {
+                // No PC, limpa o cache e recarrega automaticamente sem incomodar com popup
+                if ('caches' in window) {
+                    const keys = await caches.keys();
+                    await Promise.all(keys.map(k => caches.delete(k)));
+                }
+                window.location.reload();
+                return;
+            }
             updateLabel.value = data.version ? `v${data.version}` : 'Nova versão';
             updateMode.value = 'web-reload';
             hasUpdate.value = true;
