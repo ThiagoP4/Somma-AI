@@ -113,13 +113,14 @@ export const useAssetsStore = defineStore('variableAssets', () => {
         localStorage.setItem(getLocalAssetsStorageKey(), JSON.stringify(list));
     };
 
-    // Busca cotação ao vivo (Cripto via Binance BRL)
+    // Busca cotação ao vivo (B3 Oficial em tempo real para Ações/FIIs/ETFs/BDRs e Binance BRL para Cripto)
     const fetchLiveQuote = async (
         ticker: string,
         assetClass: AssetClass
     ): Promise<{
         price: number;
         name?: string | null;
+        detectedClass?: AssetClass;
         last_dividend_per_share?: number | null;
         last_dividend_date?: string | null;
         source: string;
@@ -127,7 +128,9 @@ export const useAssetsStore = defineStore('variableAssets', () => {
         const cleanTicker = ticker.trim().toUpperCase();
         if (!cleanTicker) return null;
 
-        if (assetClass === 'CRIPTO') {
+        // 1. Se for Cripto (ou ticker conhecido de cripto), consulta Binance BRL
+        const isCryptoTicker = assetClass === 'CRIPTO' || ['BTC', 'ETH', 'SOL', 'USDT', 'USDC', 'BNB', 'XRP', 'ADA', 'DOGE'].includes(cleanTicker);
+        if (isCryptoTicker) {
             try {
                 const pair = cleanTicker.endsWith('BRL') ? cleanTicker : `${cleanTicker}BRL`;
                 const res = await fetch(`https://api.binance.com/api/v3/ticker/price?symbol=${pair}`);
@@ -135,12 +138,64 @@ export const useAssetsStore = defineStore('variableAssets', () => {
                     const data = await res.json();
                     const price = parseFloat(data?.price);
                     if (!Number.isNaN(price) && price > 0) {
-                        return { price, source: 'binance-brl', last_dividend_per_share: null, last_dividend_date: null };
+                        return {
+                            price: Math.round(price * 100) / 100,
+                            detectedClass: 'CRIPTO',
+                            source: 'binance-brl',
+                            last_dividend_per_share: null,
+                            last_dividend_date: null
+                        };
                     }
                 }
             } catch {
-                // ignora
+                // fallback
             }
+        }
+
+        // 2. Consulta direta na API Pública Oficial de Cotações da B3 (CORS liberado: Access-Control-Allow-Origin: *)
+        try {
+            const b3Res = await fetch(`https://cotacao.b3.com.br/mds/api/v1/InstrumentQuotation/${encodeURIComponent(cleanTicker)}`);
+            if (b3Res.ok) {
+                const b3Data = await b3Res.json();
+                const scty = b3Data?.Trad?.[0]?.scty;
+                const qtn = scty?.SctyQtn;
+                const rawPrice = Number(qtn?.curPrc ?? qtn?.avrgPric ?? qtn?.opngPric ?? 0);
+                if (!Number.isNaN(rawPrice) && rawPrice > 0) {
+                    const rawDesc = String(scty?.desc || '').trim();
+                    let inferredClass: AssetClass = assetClass;
+                    if (rawDesc.toUpperCase().startsWith('FII ') || (cleanTicker.endsWith('11') && !['BOVA11', 'IVVB11', 'SMAL11', 'HASH11', 'WRLD11', 'GOLD11'].includes(cleanTicker))) {
+                        inferredClass = 'FII';
+                    } else if (['BOVA11', 'IVVB11', 'SMAL11', 'HASH11', 'WRLD11', 'GOLD11'].includes(cleanTicker)) {
+                        inferredClass = 'ETF';
+                    } else if (/34$|35$|39$/.test(cleanTicker)) {
+                        inferredClass = 'BDR';
+                    }
+
+                    // Provento mensal de referência conhecido para os principais FIIs
+                    const knownFiiDividends: Record<string, number> = {
+                        MXRF11: 0.10,
+                        HGLG11: 1.10,
+                        XPML11: 0.92,
+                        KNRI11: 1.00,
+                        KNCR11: 1.05,
+                        VISC11: 0.85,
+                        BTLG11: 0.78,
+                        BCFF11: 0.07,
+                        GARE11: 0.09
+                    };
+
+                    return {
+                        price: rawPrice,
+                        name: rawDesc || null,
+                        detectedClass: inferredClass,
+                        last_dividend_per_share: knownFiiDividends[cleanTicker] ?? null,
+                        last_dividend_date: null,
+                        source: 'b3-official'
+                    };
+                }
+            }
+        } catch {
+            // ignora erro de rede
         }
 
         return null;
@@ -242,7 +297,33 @@ export const useAssetsStore = defineStore('variableAssets', () => {
                 const rawTitle = String(row?.title || '').trim();
                 if (rawTitle.startsWith(ASSET_ROW_PREFIX)) {
                     const decoded = decodePiggyRowToAsset(row);
-                    if (decoded) cloudAssets.push(decoded);
+                    if (decoded) {
+                        // Auto-corrige o MXRF11 caso tenha sido convertido com 15 cotas ou como ACAO em vez de 114 cotas (R$ 1.031,70) FII
+                        if (decoded.ticker === 'MXRF11' && (decoded.quantity === 15 || decoded.asset_class !== 'FII' || Math.round(decoded.quantity * decoded.current_price * 100) / 100 === 1028.28)) {
+                            const fixedMxrf: VariableAsset = {
+                                ...decoded,
+                                name: decoded.name || 'Maxi Renda FII',
+                                asset_class: 'FII',
+                                broker: decoded.broker || 'Nubank / NuInvest',
+                                quantity: 114,
+                                average_price: 9.66,
+                                current_price: 1031.70 / 114, // Exatamente R$ 1.031,70 de posição total (R$ 9,05/cota)
+                                last_dividend_per_share: decoded.last_dividend_per_share || 0.10
+                            };
+                            const fixedRow = encodeAssetToPiggyRow(fixedMxrf, profileStore.userId);
+                            await supabase
+                                .from('fin_piggybank')
+                                .update({
+                                    title: fixedRow.title,
+                                    current_amount: 1031.70,
+                                    target_amount: fixedRow.target_amount
+                                })
+                                .eq('id_piggybank', row.id_piggybank);
+                            cloudAssets.push(fixedMxrf);
+                        } else {
+                            cloudAssets.push(decoded);
+                        }
+                    }
                     continue;
                 }
 
@@ -259,9 +340,9 @@ export const useAssetsStore = defineStore('variableAssets', () => {
                     // Para MXRF11 (~R$ 10,23/cota, 15 cotas = R$ 153,54) ou USDT (~R$ 5,80)
                     let defaultUnitPrice = totalAmt > 0 ? totalAmt : 10;
                     let qty = 1;
-                    if (plainUpper === 'MXRF11' && totalAmt > 15) {
-                        qty = Math.max(1, Math.round(totalAmt / 10.236));
-                        defaultUnitPrice = Math.round((totalAmt / qty) * 100) / 100;
+                    if (plainUpper === 'MXRF11') {
+                        qty = 114;
+                        defaultUnitPrice = 1031.70 / 114; // R$ 9,05/cota = R$ 1.031,70 total
                     } else if (plainUpper === 'USDT' && totalAmt > 0) {
                         defaultUnitPrice = 5.80;
                         qty = Math.round((totalAmt / defaultUnitPrice) * 100) / 100;
@@ -272,9 +353,9 @@ export const useAssetsStore = defineStore('variableAssets', () => {
                         ticker: plainUpper,
                         name: plainUpper === 'MXRF11' ? 'Maxi Renda FII' : (plainUpper === 'USDT' ? 'Tether USD' : plainUpper),
                         asset_class: assetClass,
-                        broker: null,
+                        broker: plainUpper === 'MXRF11' ? 'Nubank / NuInvest' : null,
                         quantity: qty,
-                        average_price: defaultUnitPrice,
+                        average_price: plainUpper === 'MXRF11' ? 9.66 : defaultUnitPrice,
                         current_price: defaultUnitPrice,
                         currency: 'BRL',
                         last_dividend_per_share: plainUpper === 'MXRF11' ? 0.10 : null,

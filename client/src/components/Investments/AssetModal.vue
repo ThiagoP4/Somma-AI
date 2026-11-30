@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, watch } from 'vue';
 import {
     useAssetsStore,
     type AssetClass,
@@ -26,6 +26,7 @@ const broker = ref('Banco Inter');
 const quantity = ref<number>(0);
 const averagePrice = ref<number>(0);
 const currentPrice = ref<number>(0);
+const totalPositionBrl = ref<number>(0);
 const stakingApy = ref<number | null>(null);
 const lastDividendPerShare = ref<number | null>(null);
 const lastDividendDate = ref<string | null>(null);
@@ -66,12 +67,42 @@ onMounted(() => {
         broker.value = props.assetToEdit.broker || 'Banco Inter';
         quantity.value = Number(props.assetToEdit.quantity) || 0;
         averagePrice.value = Number(props.assetToEdit.average_price) || 0;
-        currentPrice.value = Number(props.assetToEdit.current_price) || 0;
+        currentPrice.value = Math.round((Number(props.assetToEdit.current_price) || 0) * 100) / 100;
+        totalPositionBrl.value = Math.round(quantity.value * (Number(props.assetToEdit.current_price) || 0) * 100) / 100;
         stakingApy.value = props.assetToEdit.staking_apy ?? null;
         lastDividendPerShare.value = props.assetToEdit.last_dividend_per_share ?? null;
         lastDividendDate.value = props.assetToEdit.last_dividend_date ?? null;
     }
 });
+
+// Auto-detecta a classe do ativo quando o usuário digita o ticker (ex: MXRF11 -> FII, BTC/USDT -> CRIPTO, IVVB11 -> ETF)
+watch(ticker, (newVal) => {
+    const clean = (newVal || '').trim().toUpperCase();
+    if (!clean) return;
+    if (['BTC', 'ETH', 'SOL', 'USDT', 'USDC', 'BNB', 'XRP', 'ADA', 'DOGE'].includes(clean)) {
+        assetClass.value = 'CRIPTO';
+    } else if (['BOVA11', 'IVVB11', 'SMAL11', 'HASH11', 'WRLD11', 'GOLD11'].includes(clean)) {
+        assetClass.value = 'ETF';
+    } else if (/^[A-Z]{4}11$/.test(clean)) {
+        assetClass.value = 'FII';
+    } else if (/^[A-Z]{4}(?:34|35|39)$/.test(clean)) {
+        assetClass.value = 'BDR';
+    } else if (/^[A-Z]{4}[3456]$/.test(clean)) {
+        assetClass.value = 'ACAO';
+    }
+});
+
+const onQuantityOrPriceInput = () => {
+    if (quantity.value > 0 && currentPrice.value > 0) {
+        totalPositionBrl.value = Math.round(quantity.value * currentPrice.value * 100) / 100;
+    }
+};
+
+const onTotalPositionInput = () => {
+    if (quantity.value > 0 && totalPositionBrl.value >= 0) {
+        currentPrice.value = Math.round((totalPositionBrl.value / quantity.value) * 10000) / 10000;
+    }
+};
 
 const handleLookupQuote = async () => {
     if (!ticker.value.trim()) {
@@ -82,7 +113,13 @@ const handleLookupQuote = async () => {
     try {
         const quote = await assetsStore.fetchLiveQuote(ticker.value, assetClass.value);
         if (quote && quote.price > 0) {
+            if (quote.detectedClass) {
+                assetClass.value = quote.detectedClass;
+            }
             currentPrice.value = quote.price;
+            if (quantity.value > 0) {
+                totalPositionBrl.value = Math.round(quantity.value * quote.price * 100) / 100;
+            }
             if (!averagePrice.value || averagePrice.value <= 0) {
                 averagePrice.value = quote.price;
             }
@@ -117,6 +154,10 @@ const handleSave = async () => {
 
     isSaving.value = true;
     try {
+        const resolvedCurrentPrice = (totalPositionBrl.value > 0 && quantity.value > 0)
+            ? (totalPositionBrl.value / Number(quantity.value))
+            : (Number(currentPrice.value) || Number(averagePrice.value) || 0);
+
         const payload = {
             ticker: ticker.value.trim().toUpperCase(),
             name: name.value.trim() || null,
@@ -124,7 +165,7 @@ const handleSave = async () => {
             broker: broker.value,
             quantity: Number(quantity.value),
             average_price: Number(averagePrice.value) || 0,
-            current_price: Number(currentPrice.value) || Number(averagePrice.value) || 0,
+            current_price: resolvedCurrentPrice,
             staking_apy: assetClass.value === 'CRIPTO' && stakingApy.value ? Number(stakingApy.value) : null,
             last_dividend_per_share: lastDividendPerShare.value,
             last_dividend_date: lastDividendDate.value,
@@ -218,7 +259,7 @@ const handleSave = async () => {
                 </div>
             </div>
 
-            <div class="form-grid-3">
+            <div class="form-grid-2">
                 <div class="input-group">
                     <label>Quantidade {{ assetClass === 'CRIPTO' ? '(aceita frações)' : '(cotas/ações)' }}</label>
                     <input
@@ -227,17 +268,37 @@ const handleSave = async () => {
                         min="0"
                         :step="assetClass === 'CRIPTO' ? '0.00000001' : '1'"
                         placeholder="0"
+                        @input="onQuantityOrPriceInput"
                     />
                 </div>
 
                 <div class="input-group">
-                    <label>Preço Médio (R$)</label>
+                    <label>Preço Médio de Compra (R$)</label>
                     <input v-model.number="averagePrice" type="number" min="0" step="0.01" placeholder="0.00" />
                 </div>
 
                 <div class="input-group">
-                    <label>Cotação Atual (R$)</label>
-                    <input v-model.number="currentPrice" type="number" min="0" step="0.01" placeholder="0.00" />
+                    <label>Cotação Unitária Atual (R$)</label>
+                    <input
+                        v-model.number="currentPrice"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder="0.00"
+                        @input="onQuantityOrPriceInput"
+                    />
+                </div>
+
+                <div class="input-group">
+                    <label>Saldo / Valor Total Atual (R$)</label>
+                    <input
+                        v-model.number="totalPositionBrl"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder="Ex: 1031.70"
+                        @input="onTotalPositionInput"
+                    />
                 </div>
             </div>
 
