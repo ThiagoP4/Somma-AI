@@ -80,23 +80,31 @@
     const reconcileInputAmount = ref<number>(0);
     const syncToMonthlyProventos = ref(true);
 
-    // Edição rápida do rendimento por dia útil (ex: "+R$ 2,56/dia") para o sistema recalibrar sozinho
-    const editingDailyYieldId = ref<string | null>(null);
+    // Edição rápida do rendimento de um dia específico (ex: "28/11 +R$ 2,57") para o sistema recalibrar a taxa sozinho
+    const editingDailyYieldKey = ref<string | null>(null); // `${id_piggybank}|${dateLabel}`
+    const editingDailyYieldDateLabel = ref<string>('');
     const dailyYieldInputBrl = ref<number>(0);
 
-    const startEditDailyYield = (piggy: Piggybank) => {
-        editingDailyYieldId.value = piggy.id_piggybank;
-        dailyYieldInputBrl.value = Math.round(getAccountDailyYield(piggy, true) * 100) / 100;
+    const startEditDailyYield = (piggy: Piggybank, dateLabel = 'Hoje', currentVal?: number) => {
+        editingDailyYieldKey.value = `${piggy.id_piggybank}|${dateLabel}`;
+        editingDailyYieldDateLabel.value = dateLabel;
+        dailyYieldInputBrl.value = currentVal !== undefined
+            ? currentVal
+            : Math.round(getAccountDailyYield(piggy, true) * 100) / 100;
+    };
+
+    const isEditingDailyForPiggy = (piggyId: string) => {
+        return Boolean(editingDailyYieldKey.value && editingDailyYieldKey.value.startsWith(`${piggyId}|`));
     };
 
     const confirmEditDailyYield = async (piggy: Piggybank) => {
         if (dailyYieldInputBrl.value <= 0) {
-            editingDailyYieldId.value = null;
+            editingDailyYieldKey.value = null;
             return;
         }
         await piggybankStore.calibrateFromDailyNetYield(piggy.id_piggybank, dailyYieldInputBrl.value);
-        editingDailyYieldId.value = null;
-        showAlert('Ritmo diário recalibrado! As próximas estimativas usarão esse valor.', 'success');
+        editingDailyYieldKey.value = null;
+        showAlert(`Rendimento de ${editingDailyYieldDateLabel.value} ajustado! Taxa da caixinha recalibrada.`, 'success');
     };
 
     const getPendingSuggestion = (piggy: Piggybank) => {
@@ -594,22 +602,12 @@
                         <!-- GAVETA EXPANSÍVEL (OCULTA POR PADRÃO — ABRE AO PASSAR O MOUSE OU CLICAR) -->
                         <div class="piggy-expand-drawer" @click.stop>
                             <div class="piggy-expand-inner">
-                                <!-- Tags e Rendimento Diário Clicável para Ajuste Rápido -->
+                                <!-- Tags Essenciais -->
                                 <div class="financial-badges-row">
                                     <span class="fin-badge badge-rate">
                                         <PhTrendUp size="12" weight="bold" />
                                         {{ formatRateBadge(piggy) }}
                                     </span>
-
-                                    <button
-                                        v-if="getAccountDailyYield(piggy, true) > 0 && editingDailyYieldId !== piggy.id_piggybank"
-                                        type="button"
-                                        class="fin-badge badge-daily clickable-daily-badge"
-                                        title="Clique se o rendimento por dia no app do banco estiver diferente"
-                                        @click="startEditDailyYield(piggy)"
-                                    >
-                                        +{{ formatCurrency(getAccountDailyYield(piggy, true)) }}/dia ✏️
-                                    </button>
 
                                     <span
                                         v-if="piggy.liquidity === 'maturity'"
@@ -624,9 +622,35 @@
                                     </span>
                                 </div>
 
-                                <!-- Mini editor inline se o usuário clicou em "+R$ X,XX/dia ✏️" -->
-                                <div v-if="editingDailyYieldId === piggy.id_piggybank" class="reconcile-inline-box">
-                                    <label>Quanto está rendendo por dia útil no app do banco (R$)?</label>
+                                <!-- ABA / EXTRATO DE RENDIMENTOS POR DIA ÚTIL (Ex: 28/11 +R$ 2,57 | 27/11 +R$ 2,57) -->
+                                <div
+                                    v-if="piggybankStore.getRecentDailyYieldTimeline(piggy, 4).length > 0"
+                                    class="daily-yield-timeline-box"
+                                >
+                                    <div class="dyt-header">
+                                        <span>Rendimentos por dia útil</span>
+                                        <small>Toque num dia se no banco estiver diferente</small>
+                                    </div>
+
+                                    <div class="dyt-pills-grid">
+                                        <button
+                                            v-for="dayItem in piggybankStore.getRecentDailyYieldTimeline(piggy, 4)"
+                                            :key="dayItem.isoDate"
+                                            type="button"
+                                            class="dyt-day-pill"
+                                            :class="{ active: editingDailyYieldKey === `${piggy.id_piggybank}|${dayItem.dateLabel}` }"
+                                            @click="startEditDailyYield(piggy, dayItem.dateLabel, dayItem.netYieldBrl)"
+                                            :title="`${dayItem.weekdayShort} (${dayItem.dateLabel}) • Bruto: +${formatCurrency(dayItem.grossYieldBrl)} — Clique para corrigir`"
+                                        >
+                                            <span class="dyt-date">{{ dayItem.dateLabel }}</span>
+                                            <strong class="dyt-val">+{{ dayItem.netYieldBrl.toFixed(2).replace('.', ',') }}</strong>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <!-- Mini editor inline quando o usuário clica em qualquer dia ("28/11 +2,57") -->
+                                <div v-if="isEditingDailyForPiggy(piggy.id_piggybank)" class="reconcile-inline-box">
+                                    <label>Quanto rendeu no dia <strong>{{ editingDailyYieldDateLabel }}</strong> no app do banco (R$)?</label>
                                     <div class="reconcile-input-row">
                                         <input
                                             type="number"
@@ -636,9 +660,9 @@
                                             @keyup.enter="confirmEditDailyYield(piggy)"
                                         />
                                         <button class="btn-reconcile-confirm" @click="confirmEditDailyYield(piggy)">
-                                            Calibrar
+                                            Recalcular
                                         </button>
-                                        <button class="btn-reconcile-cancel" @click="editingDailyYieldId = null">
+                                        <button class="btn-reconcile-cancel" @click="editingDailyYieldKey = null">
                                             ✕
                                         </button>
                                     </div>
@@ -1411,6 +1435,78 @@
     .clickable-daily-badge:hover {
         border-color: var(--primary-color);
         color: var(--primary-color);
+    }
+
+    /* === ABA / EXTRATO DE RENDIMENTOS POR DIA ÚTIL (DD/MM +X,XX) === */
+    .daily-yield-timeline-box {
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-color);
+        border-radius: 12px;
+        padding: 0.6rem 0.75rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.45rem;
+    }
+
+    .dyt-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.5rem;
+    }
+
+    .dyt-header span {
+        font-size: 0.7rem;
+        font-weight: 700;
+        color: var(--text-secondary);
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+    }
+
+    .dyt-header small {
+        font-size: 0.65rem;
+        color: var(--text-muted);
+    }
+
+    .dyt-pills-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0.4rem;
+    }
+
+    .dyt-day-pill {
+        background: var(--bg-card);
+        border: 1px solid var(--border-color);
+        border-radius: 9px;
+        padding: 0.4rem 0.35rem;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+        cursor: pointer;
+        font-family: inherit;
+        transition: all 0.15s ease;
+    }
+
+    .dyt-day-pill:hover,
+    .dyt-day-pill.active {
+        border-color: #10B981;
+        background: rgba(16, 185, 129, 0.1);
+        transform: translateY(-1px);
+    }
+
+    .dyt-date {
+        font-size: 0.66rem;
+        font-weight: 600;
+        color: var(--text-muted);
+        font-feature-settings: "tnum";
+    }
+
+    .dyt-val {
+        font-size: 0.76rem;
+        font-weight: 800;
+        color: var(--success-text);
+        font-feature-settings: "tnum";
     }
 
     .piggy-title-area {

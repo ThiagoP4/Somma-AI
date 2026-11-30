@@ -6,6 +6,14 @@ import { useProfileStore } from './useProfileStore';
 export type YieldIndexer = 'CDI' | 'PREFIXADO' | 'IPCA' | 'SELIC' | 'NONE';
 export type LiquidityType = 'daily' | 'maturity';
 
+export interface DailyYieldEntry {
+    isoDate: string; // YYYY-MM-DD
+    dateLabel: string; // DD/MM
+    weekdayShort: string; // Seg, Ter, Qua, Qui, Sex
+    netYieldBrl: number;
+    grossYieldBrl: number;
+}
+
 export interface PiggybankMeta {
     bank_name?: string;
     product_type?: string; // Ex: 'Caixinha RDB', 'CDB', 'LCI / LCA', 'Conta Remunerada', 'Tesouro Selic', 'Saldo em Conta'
@@ -346,6 +354,62 @@ export const usePiggybankStore = defineStore('piggybank', () => {
             capitalJumpBrl: 0,
             businessDays: pending.businessDays
         };
+    };
+
+    // Gera a lista dos últimos N dias úteis bancários (ANBIMA/FEBRABAN) com data ("01/11") e rendimento líquido daquele dia ("+R$ 3,03"),
+    // simulando juros compostos reversos a partir do saldo atual para que o usuário possa conferir/editar igual ao extrato do banco
+    const getRecentDailyYieldTimeline = (piggy: Piggybank, count = 5): DailyYieldEntry[] => {
+        const amt = Number(piggy.current_amount || 0);
+        const idx = piggy.indexer || 'CDI';
+        if (amt <= 0 || idx === 'NONE') return [];
+
+        const dailyGrossRate = getDailyBusinessYieldRate(piggy);
+        if (dailyGrossRate <= 0) return [];
+
+        const irPct = getEstimatedIrRatePct(piggy);
+        const dailyNetRate = dailyGrossRate * Math.max(0.05, 1 - irPct / 100);
+
+        const pad = (n: number) => String(n).padStart(2, '0');
+        const weekdayNames = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+        // Coleta os últimos `count` dias úteis até hoje
+        const bDays: Date[] = [];
+        const cursor = new Date();
+        cursor.setHours(12, 0, 0, 0);
+        let guard = 0;
+        while (bDays.length < count && guard < 30) {
+            if (isBrazilianBusinessDay(cursor)) {
+                bDays.push(new Date(cursor));
+            }
+            cursor.setDate(cursor.getDate() - 1);
+            guard++;
+        }
+
+        // Ordena do mais recente para o mais antigo (ou vice-versa)
+        let runningBalance = amt;
+        const entries: DailyYieldEntry[] = [];
+
+        for (const dt of bDays) {
+            const isoDate = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+            const dateLabel = `${pad(dt.getDate())}/${pad(dt.getMonth() + 1)}`;
+            const weekdayShort = weekdayNames[dt.getDay()] || '';
+
+            const baseBeforeDay = runningBalance / (1 + dailyNetRate);
+            const netYieldBrl = Math.max(0.01, Math.round((runningBalance - baseBeforeDay) * 100) / 100);
+            const grossYieldBrl = Math.max(netYieldBrl, Math.round(baseBeforeDay * dailyGrossRate * 100) / 100);
+
+            entries.push({
+                isoDate,
+                dateLabel,
+                weekdayShort,
+                netYieldBrl,
+                grossYieldBrl
+            });
+
+            runningBalance = Math.max(0, runningBalance - netYieldBrl);
+        }
+
+        return entries;
     };
 
     // Upsert automático na aba Registros -> Entradas (fin_income) sob a categoria "Proventos" do mês atual
@@ -931,6 +995,7 @@ export const usePiggybankStore = defineStore('piggybank', () => {
         hasCalibratedTaxRate,
         getEstimatedIrRatePct,
         getPendingYieldEstimate,
+        getRecentDailyYieldTimeline,
         analyzeBalanceReconciliation,
         applyEstimatedYield,
         reconcileRealBankBalance,
