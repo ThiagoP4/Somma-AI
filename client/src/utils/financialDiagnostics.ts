@@ -34,6 +34,7 @@ export interface AnonymizedFinancialProfile {
         monthlyDirectExpensesBrl: number;
         monthlyCreditCardInvoiceBrl: number;
         monthlySubscriptionsBrl: number;
+        remainingBudgetAfterProjectionBrl: number;
         monthProgressPct: number;
         expenseCommitmentPct: number;
         savingsRatePct: number;
@@ -76,6 +77,7 @@ export interface AnonymizedFinancialProfile {
         variableBreakdownPct: Partial<Record<AssetClass, number>>;
         cryptoShareOfWealthPct: number;
         averageCdiPct: number | null;
+        estimatedMonthlyPassiveYieldBrl: number;
         activeGoalsAvgProgressPct: number | null;
     };
     weight4_safetyBufferContextOnly: {
@@ -233,6 +235,9 @@ export function buildZeroKnowledgeDiagnostics(input: LocalDiagnosticInput): {
     const isolatedReservesShareOfFixedPct = fixedIncomeTotal > 0 ? round1((isolatedReservesTotal / fixedIncomeTotal) * 100) : 0;
     const lockedUntilMaturityShareOfFixedPct = fixedIncomeTotal > 0 ? round1((lockedMaturityTotal / fixedIncomeTotal) * 100) : 0;
     const averageCdiPct = cdiWeightBase > 0 ? round1(cdiWeightedSum / cdiWeightBase) : null;
+    // Estimativa líquida mensal aproximada dos cofrinhos (~0.92% a.m. líquido para 100% CDI)
+    const effectiveCdiMult = (averageCdiPct || 100) / 100;
+    const estimatedMonthlyPassiveYieldBrl = round2(fixedIncomeTotal * 0.0085 * effectiveCdiMult);
     const activeGoalsAvgProgressPct = goalProgressCount > 0 ? round1(goalProgressSum / goalProgressCount) : null;
 
     // Peso 1: Saldo disponível para gastar agora (Entradas + caixinhas que compõem saldo - Despesas)
@@ -312,6 +317,7 @@ export function buildZeroKnowledgeDiagnostics(input: LocalDiagnosticInput): {
             monthlyDirectExpensesBrl: round2(directExp),
             monthlyCreditCardInvoiceBrl: round2(cardExp),
             monthlySubscriptionsBrl: round2(subs),
+            remainingBudgetAfterProjectionBrl: round2(inc - rawProjectedMonthSpend),
             monthProgressPct,
             expenseCommitmentPct,
             savingsRatePct,
@@ -354,6 +360,7 @@ export function buildZeroKnowledgeDiagnostics(input: LocalDiagnosticInput): {
             variableBreakdownPct,
             cryptoShareOfWealthPct,
             averageCdiPct,
+            estimatedMonthlyPassiveYieldBrl,
             activeGoalsAvgProgressPct
         },
         weight4_safetyBufferContextOnly: {
