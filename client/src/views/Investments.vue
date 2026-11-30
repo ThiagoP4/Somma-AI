@@ -80,6 +80,47 @@
     const reconcileInputAmount = ref<number>(0);
     const syncToMonthlyProventos = ref(true);
 
+    // Edição rápida do rendimento por dia útil (ex: "+R$ 2,56/dia") para o sistema recalibrar sozinho
+    const editingDailyYieldId = ref<string | null>(null);
+    const dailyYieldInputBrl = ref<number>(0);
+
+    const startEditDailyYield = (piggy: Piggybank) => {
+        editingDailyYieldId.value = piggy.id_piggybank;
+        dailyYieldInputBrl.value = Math.round(getAccountDailyYield(piggy, true) * 100) / 100;
+    };
+
+    const confirmEditDailyYield = async (piggy: Piggybank) => {
+        if (dailyYieldInputBrl.value <= 0) {
+            editingDailyYieldId.value = null;
+            return;
+        }
+        await piggybankStore.calibrateFromDailyNetYield(piggy.id_piggybank, dailyYieldInputBrl.value);
+        editingDailyYieldId.value = null;
+        showAlert('Ritmo diário recalibrado! As próximas estimativas usarão esse valor.', 'success');
+    };
+
+    const getPendingSuggestion = (piggy: Piggybank) => {
+        const est = piggybankStore.getPendingYieldEstimate(piggy);
+        if (est.businessDays <= 0 || est.netGain < 0.01) return null;
+        return {
+            businessDays: est.businessDays,
+            netGain: est.netGain,
+            expectedBalance: Math.round((Number(piggy.current_amount || 0) + est.netGain) * 100) / 100
+        };
+    };
+
+    const acceptSuggestedBalance = async (piggy: Piggybank) => {
+        const res = await piggybankStore.applyEstimatedYield(piggy.id_piggybank, 'net', true);
+        if (res?.proventoSync) {
+            showAlert(
+                `Confirmado! +${formatCurrency(res.gain)} somados em "${res.proventoSync.title}" nas Entradas do mês.`,
+                'success'
+            );
+        } else {
+            showAlert('Saldo confirmado com sucesso!', 'success');
+        }
+    };
+
     const startReconcile = (piggy: Piggybank) => {
         reconcilingId.value = piggy.id_piggybank;
         // Mantém exatamente o saldo atual real (nunca sugere nem soma estimativa sozinho)
@@ -87,8 +128,8 @@
         syncToMonthlyProventos.value = true;
     };
 
-    const getReconcileDiff = (piggy: Piggybank): number => {
-        return Math.round((Number(reconcileInputAmount.value || 0) - Number(piggy.current_amount || 0)) * 100) / 100;
+    const getReconcileAnalysis = (piggy: Piggybank) => {
+        return piggybankStore.analyzeBalanceReconciliation(piggy, reconcileInputAmount.value);
     };
 
     const confirmReconcile = async (piggy: Piggybank) => {
@@ -101,12 +142,15 @@
         reconcilingId.value = null;
 
         if (res?.proventoSync) {
+            const extraNote = res.reconciliationKind === 'deposit-detected'
+                ? ` (Aporte de +${formatCurrency(res.capitalJumpBrl)} separado automaticamente da taxa)`
+                : '';
             showAlert(
-                `Saldo atualizado! +${formatCurrency(res.diff)} lançados em "${res.proventoSync.title}" nos Proventos do mês (Total: ${formatCurrency(res.proventoSync.totalMonthValue)}).`,
+                `Saldo atualizado! +${formatCurrency(res.organicYieldBrl)} de juros lançados em "${res.proventoSync.title}"${extraNote}.`,
                 'success'
             );
         } else {
-            showAlert('Saldo real atualizado na sua Carteira Digital!', 'success');
+            showAlert('Saldo real atualizado e ritmo calibrado!', 'success');
         }
     };
 
@@ -524,22 +568,48 @@
                             </span>
                         </div>
 
+                        <!-- AVISO AUTOMÁTICO E SIMPLES QUANDO PASSARAM DIAS ÚTEIS (ZERO ALTERAÇÃO SOZINHA!) -->
+                        <div
+                            v-if="getPendingSuggestion(piggy) && reconcilingId !== piggy.id_piggybank"
+                            class="smart-yield-suggestion"
+                            @click.stop
+                        >
+                            <div class="sys-text">
+                                <span class="sys-dot"></span>
+                                <span>
+                                    Deve estar em <strong>{{ formatCurrency(getPendingSuggestion(piggy)!.expectedBalance) }}</strong> hoje
+                                    <small class="text-success">(+{{ formatCurrency(getPendingSuggestion(piggy)!.netGain) }})</small>
+                                </span>
+                            </div>
+                            <div class="sys-actions">
+                                <button type="button" class="btn-sys-confirm" @click="acceptSuggestedBalance(piggy)">
+                                    Confirmar
+                                </button>
+                                <button type="button" class="btn-sys-other" @click="startReconcile(piggy)">
+                                    Outro valor
+                                </button>
+                            </div>
+                        </div>
+
                         <!-- GAVETA EXPANSÍVEL (OCULTA POR PADRÃO — ABRE AO PASSAR O MOUSE OU CLICAR) -->
                         <div class="piggy-expand-drawer" @click.stop>
                             <div class="piggy-expand-inner">
-                                <!-- Tags e Rendimento Diário -->
+                                <!-- Tags e Rendimento Diário Clicável para Ajuste Rápido -->
                                 <div class="financial-badges-row">
                                     <span class="fin-badge badge-rate">
                                         <PhTrendUp size="12" weight="bold" />
                                         {{ formatRateBadge(piggy) }}
                                     </span>
 
-                                    <span
-                                        v-if="getAccountDailyYield(piggy, true) > 0"
-                                        class="fin-badge badge-daily"
+                                    <button
+                                        v-if="getAccountDailyYield(piggy, true) > 0 && editingDailyYieldId !== piggy.id_piggybank"
+                                        type="button"
+                                        class="fin-badge badge-daily clickable-daily-badge"
+                                        title="Clique se o rendimento por dia no app do banco estiver diferente"
+                                        @click="startEditDailyYield(piggy)"
                                     >
-                                        +{{ formatCurrency(getAccountDailyYield(piggy, true)) }}/dia útil
-                                    </span>
+                                        +{{ formatCurrency(getAccountDailyYield(piggy, true)) }}/dia ✏️
+                                    </button>
 
                                     <span
                                         v-if="piggy.liquidity === 'maturity'"
@@ -552,6 +622,26 @@
                                     <span v-if="piggy.composes_balance" class="fin-badge badge-composes">
                                         Compõe Saldo
                                     </span>
+                                </div>
+
+                                <!-- Mini editor inline se o usuário clicou em "+R$ X,XX/dia ✏️" -->
+                                <div v-if="editingDailyYieldId === piggy.id_piggybank" class="reconcile-inline-box">
+                                    <label>Quanto está rendendo por dia útil no app do banco (R$)?</label>
+                                    <div class="reconcile-input-row">
+                                        <input
+                                            type="number"
+                                            step="0.01"
+                                            min="0"
+                                            v-model.number="dailyYieldInputBrl"
+                                            @keyup.enter="confirmEditDailyYield(piggy)"
+                                        />
+                                        <button class="btn-reconcile-confirm" @click="confirmEditDailyYield(piggy)">
+                                            Calibrar
+                                        </button>
+                                        <button class="btn-reconcile-cancel" @click="editingDailyYieldId = null">
+                                            ✕
+                                        </button>
+                                    </div>
                                 </div>
 
                                 <!-- Barra de Meta (se tiver meta > 0) -->
@@ -571,7 +661,7 @@
                                     </div>
                                 </template>
 
-                                <!-- Edição Rápida do Saldo -->
+                                <!-- Edição Rápida do Saldo com Detecção Automática de Aporte vs. Juros (Filtro de Kalman) -->
                                 <div v-if="reconcilingId === piggy.id_piggybank" class="reconcile-inline-box">
                                     <label>Saldo atual no app ({{ parseBankTitle(piggy).bankName }}):</label>
                                     <div class="reconcile-input-row">
@@ -590,9 +680,19 @@
                                         </button>
                                     </div>
 
-                                    <label v-if="getReconcileDiff(piggy) > 0" class="proventos-sync-checkbox">
+                                    <div
+                                        v-if="getReconcileAnalysis(piggy).kind === 'deposit-detected'"
+                                        class="calibration-learned-preview"
+                                    >
+                                        Aporte detectado: <strong>+{{ formatCurrency(getReconcileAnalysis(piggy).capitalJumpBrl) }}</strong>
+                                        <template v-if="getReconcileAnalysis(piggy).organicYieldBrl > 0">
+                                            • Juros do período: <strong>+{{ formatCurrency(getReconcileAnalysis(piggy).organicYieldBrl) }}</strong>
+                                        </template>
+                                    </div>
+
+                                    <label v-if="getReconcileAnalysis(piggy).organicYieldBrl > 0" class="proventos-sync-checkbox">
                                         <input type="checkbox" v-model="syncToMonthlyProventos" />
-                                        <span>Lançar <strong>+{{ formatCurrency(getReconcileDiff(piggy)) }}</strong> em <strong>Proventos</strong></span>
+                                        <span>Lançar <strong>+{{ formatCurrency(getReconcileAnalysis(piggy).organicYieldBrl) }}</strong> de juros em <strong>Proventos</strong></span>
                                     </label>
                                 </div>
 
@@ -1231,6 +1331,86 @@
         display: flex;
         flex-direction: column;
         gap: 0.75rem;
+    }
+
+    .smart-yield-suggestion {
+        background: rgba(16, 185, 129, 0.08);
+        border: 1px solid rgba(16, 185, 129, 0.28);
+        border-radius: 11px;
+        padding: 0.55rem 0.75rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+
+    .sys-text {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.74rem;
+        color: var(--text-secondary);
+        font-feature-settings: "tnum";
+    }
+
+    .sys-text strong {
+        color: var(--text-primary);
+    }
+
+    .sys-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #10B981;
+        box-shadow: 0 0 8px #10B981;
+        flex-shrink: 0;
+    }
+
+    .sys-actions {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+    }
+
+    .btn-sys-confirm {
+        background: #10B981;
+        color: #052E16;
+        border: none;
+        border-radius: 6px;
+        padding: 3px 9px;
+        font-size: 0.7rem;
+        font-weight: 700;
+        cursor: pointer;
+        font-family: inherit;
+    }
+
+    .btn-sys-other {
+        background: var(--bg-elevated);
+        color: var(--text-secondary);
+        border: 1px solid var(--border-color);
+        border-radius: 6px;
+        padding: 3px 8px;
+        font-size: 0.7rem;
+        font-weight: 600;
+        cursor: pointer;
+        font-family: inherit;
+    }
+
+    .btn-sys-other:hover {
+        color: var(--text-primary);
+        border-color: var(--primary-color);
+    }
+
+    .clickable-daily-badge {
+        cursor: pointer;
+        font-family: inherit;
+        transition: all 0.15s ease;
+    }
+
+    .clickable-daily-badge:hover {
+        border-color: var(--primary-color);
+        color: var(--primary-color);
     }
 
     .piggy-title-area {

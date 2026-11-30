@@ -15,7 +15,8 @@ export interface PiggybankMeta {
     maturity_date?: string | null; // YYYY-MM-DD
     last_yield_date?: string | null; // YYYY-MM-DD (último dia útil capitalizado automaticamente)
     total_yield_earned?: number; // Total acumulado em R$ gerado pelo motor automático de juros
-    effective_tax_rate?: number | null; // Alíquota efetiva calibrada de IR + IOF (%) aprendida com as conciliações do usuário
+    effective_tax_rate?: number | null; // Alíquota efetiva calibrada de IR + IOF (%) aprendida pelo Filtro de Kalman
+    kalman_variance?: number | null; // Incerteza posterior (P_t) do Filtro de Kalman 1D para adaptação rápida de IR/IOF
 }
 
 export interface BcbMarketRates {
@@ -242,7 +243,8 @@ export const usePiggybankStore = defineStore('piggybank', () => {
         return 15.0;
     };
 
-    // Calcula a estimativa de rendimento acumulado desde a última conciliação (sem alterar o saldo real sozinho!)
+    // Simula a capitalização bancária dia útil por dia útil com quantização de centavos (2 casas decimais por madrugada),
+    // reproduzindo exatamente o motor contábil de Nubank / Mercado Pago / Inter sem alterar o saldo real sozinho
     const getPendingYieldEstimate = (piggy: Piggybank) => {
         const todayStr = new Date().toISOString().slice(0, 10);
         const currentAmt = Number(piggy.current_amount || 0);
@@ -265,9 +267,21 @@ export const usePiggybankStore = defineStore('piggybank', () => {
             return { businessDays, grossGain: 0, netGain: 0, irRatePct, isExempt, refDate };
         }
 
-        const compoundFactor = Math.pow(1 + dailyRate, businessDays);
-        const grossGain = Math.round((currentAmt * compoundFactor - currentAmt) * 100) / 100;
-        const netGain = Math.round(grossGain * (1 - irRatePct / 100) * 100) / 100;
+        const netMultiplier = Math.max(0.05, 1 - irRatePct / 100);
+        let simGrossBalance = currentAmt;
+        let simNetBalance = currentAmt;
+
+        // Simulação discreta dia útil por dia útil com quantização de centavos
+        const steps = Math.min(businessDays, 504);
+        for (let d = 0; d < steps; d++) {
+            const dayGross = Math.round(simGrossBalance * dailyRate * 100) / 100;
+            const dayNet = Math.round(simNetBalance * (dailyRate * netMultiplier) * 100) / 100;
+            simGrossBalance = Math.round((simGrossBalance + (dayGross > 0 ? dayGross : simGrossBalance * dailyRate)) * 100) / 100;
+            simNetBalance = Math.round((simNetBalance + (dayNet > 0 ? dayNet : simNetBalance * dailyRate * netMultiplier)) * 100) / 100;
+        }
+
+        const grossGain = Math.round((simGrossBalance - currentAmt) * 100) / 100;
+        const netGain = Math.round((simNetBalance - currentAmt) * 100) / 100;
 
         return {
             businessDays,
@@ -276,6 +290,61 @@ export const usePiggybankStore = defineStore('piggybank', () => {
             irRatePct,
             isExempt,
             refDate
+        };
+    };
+
+    // Analisa matematicamente a diferença entre o saldo digitado pelo usuário e o saldo anterior:
+    // Separa se a variação foi 100% Rendimento Orgânico ou se inclui um Aporte / Resgate de capital não registrado!
+    const analyzeBalanceReconciliation = (piggy: Piggybank, newBalanceInput: number) => {
+        const cleanNew = Math.round(Math.max(0, Number(newBalanceInput) || 0) * 100) / 100;
+        const prevAmt = Number(piggy.current_amount || 0);
+        const rawDiff = Math.round((cleanNew - prevAmt) * 100) / 100;
+        const pending = getPendingYieldEstimate(piggy);
+
+        if (Math.abs(rawDiff) < 0.01) {
+            return {
+                kind: 'no-change' as const,
+                rawDiff: 0,
+                organicYieldBrl: 0,
+                capitalJumpBrl: 0,
+                businessDays: pending.businessDays
+            };
+        }
+
+        // Limite superior físico de rendimento líquido no período (135% do ganho bruto do CDI + tolerância de R$ 0,50 para saldos pequenos)
+        const maxPlausibleYield = Math.max(pending.grossGain * 1.35 + 0.50, pending.netGain * 1.65 + 0.50);
+
+        // Caso 1: Saldo caiu (Resgate feito direto no banco)
+        if (rawDiff < 0) {
+            return {
+                kind: 'withdrawal-detected' as const,
+                rawDiff,
+                organicYieldBrl: pending.netGain,
+                capitalJumpBrl: Math.round((rawDiff - pending.netGain) * 100) / 100,
+                businessDays: pending.businessDays
+            };
+        }
+
+        // Caso 2: Saldo subiu muito acima do limite físico de juros do período -> Aporte direto no banco + Rendimento!
+        if (pending.businessDays === 0 || rawDiff > maxPlausibleYield) {
+            const estimatedOrganic = pending.businessDays > 0 ? pending.netGain : 0;
+            const capitalDeposit = Math.round(Math.max(0, rawDiff - estimatedOrganic) * 100) / 100;
+            return {
+                kind: 'deposit-detected' as const,
+                rawDiff,
+                organicYieldBrl: estimatedOrganic,
+                capitalJumpBrl: capitalDeposit,
+                businessDays: pending.businessDays
+            };
+        }
+
+        // Caso 3: Ganho 100% compatível com rendimento orgânico de juros bancários
+        return {
+            kind: 'organic-yield' as const,
+            rawDiff,
+            organicYieldBrl: rawDiff,
+            capitalJumpBrl: 0,
+            businessDays: pending.businessDays
         };
     };
 
@@ -405,11 +474,11 @@ export const usePiggybankStore = defineStore('piggybank', () => {
         return { gain: gainToApply, proventoSync };
     };
 
-    // Conciliação Inteligente com Auto-Calibração (Machine Learning / Implied Tax Calibration):
-    // 1. Ajusta o saldo para o valor exato do app do banco (sem descontar das Receitas do mês)
-    // 2. Se o usuário informou a % (ou R$ de imposto sobre o bruto) OU se houve dias úteis com ganho bruto estimado,
-    //    calcula a alíquota real retida pelo banco e recalibra `effective_tax_rate` para que as próximas projeções sejam cirúrgicas!
-    // 3. Opcionalmente soma o ganho líquido automaticamente na entrada "Proventos" do mês atual em fin_income.
+    // Conciliação Inteligente com Filtro de Kalman Adaptativo 1D + Detector de Aporte/Resgate Invisível:
+    // 1. Classifica via `analyzeBalanceReconciliation` se a diferença de saldo é Rendimento Orgânico ou Aporte/Saque externo.
+    // 2. Se for Aporte/Saque externo, preserva a taxa aprendida e separa apenas o juro orgânico para lançar em "Proventos".
+    // 3. Se for Rendimento Orgânico, executa a atualização Bayesiana do Filtro de Kalman 1D com Reset de Covariância (CUSUM)
+    //    quando detecta mudança de degrau de IR (180/360/720 dias) ou queda de IOF.
     const reconcileRealBankBalance = async (
         id_piggybank: string,
         exactBankBalance: number,
@@ -421,39 +490,49 @@ export const usePiggybankStore = defineStore('piggybank', () => {
 
         const todayStr = new Date().toISOString().slice(0, 10);
         const cleanBalance = Math.round(Math.max(0, Number(exactBankBalance)) * 100) / 100;
-        const prevBalance = Number(piggy.current_amount || 0);
-        const diff = Math.round((cleanBalance - prevBalance) * 100) / 100;
+        const analysis = analyzeBalanceReconciliation(piggy, cleanBalance);
+        const organicYield = analysis.organicYieldBrl;
 
         const prevEarned = Number(piggy.total_yield_earned || 0);
-        const newTotalEarned = diff > 0
-            ? Math.round((prevEarned + diff) * 100) / 100
+        const newTotalEarned = organicYield > 0
+            ? Math.round((prevEarned + organicYield) * 100) / 100
             : prevEarned;
 
         let newEffectiveTaxRate: number | null | undefined = piggy.effective_tax_rate;
-        let calibrationSource: 'manual' | 'implied-from-balance' | 'none' = 'none';
+        let newKalmanVariance: number | null | undefined = piggy.kalman_variance ?? 25;
+        let calibrationSource: 'manual' | 'kalman-1d' | 'outlier-guarded' | 'none' = 'none';
 
         if (!isTaxExemptProduct(piggy)) {
             if (explicitTaxRatePct !== undefined && explicitTaxRatePct !== null && !Number.isNaN(Number(explicitTaxRatePct))) {
-                // Caso B: Usuário informou diretamente a alíquota efetiva (ou calculou via Bruto vs. Desconto R$ do app do banco)
                 newEffectiveTaxRate = Math.round(Math.min(95, Math.max(0, Number(explicitTaxRatePct))) * 100) / 100;
+                newKalmanVariance = 4; // Alta confiança após entrada explícita
                 calibrationSource = 'manual';
-            } else {
-                // Caso A: Dedução matemática reversa a partir do ganho líquido real vs. ganho bruto BCB no período
+            } else if (analysis.kind === 'organic-yield' && analysis.businessDays > 0) {
                 const pending = getPendingYieldEstimate(piggy);
-                if (pending.businessDays > 0 && pending.grossGain >= 0.05 && diff > 0) {
-                    const impliedTax = (1 - diff / pending.grossGain) * 100;
-                    // Faixa realista de retenção (entre 0% e 92% considerando IOF regressivo de 30 dias + IR de 22.5%)
-                    if (impliedTax >= 0 && impliedTax <= 92) {
-                        if (hasCalibratedTaxRate(piggy)) {
-                            // Média móvel exponencial (70% peso para a medição mais recente, 30% histórico) para suavizar centavos de arredondamento
-                            const prevRate = Number(piggy.effective_tax_rate);
-                            newEffectiveTaxRate = Math.round((0.7 * impliedTax + 0.3 * prevRate) * 100) / 100;
-                        } else {
-                            newEffectiveTaxRate = Math.round(impliedTax * 100) / 100;
-                        }
-                        calibrationSource = 'implied-from-balance';
-                    }
+                if (pending.grossGain >= 0.03) {
+                    const observedTaxPct = Math.min(92, Math.max(0, (1 - organicYield / pending.grossGain) * 100));
+                    const priorTaxPct = getEstimatedIrRatePct(piggy);
+                    const priorVar = Number(piggy.kalman_variance ?? (hasCalibratedTaxRate(piggy) ? 9 : 36));
+
+                    // Ruído de quantização de centavos diminui quadraticamente com o ganho bruto acumulado nos dias úteis
+                    const centQuantizationErrorPct = (0.015 / Math.max(0.05, pending.grossGain)) * 100;
+                    const measurementNoiseR = Math.max(1.2, Math.min(64, Math.pow(centQuantizationErrorPct, 2)));
+
+                    // Detector de Mudança de Regime (CUSUM / Innovation Shock): se a diferença passar de 3.2 pontos percentuais
+                    // (ex: virada de faixa de IR 22.5% -> 20% -> 17.5% ou fim do IOF de 30 dias), abre a covariância Q para convergir rápido!
+                    const innovationError = Math.abs(observedTaxPct - priorTaxPct);
+                    const processNoiseQ = innovationError >= 3.2 ? 22.0 : 1.5;
+
+                    const predictedVar = priorVar + processNoiseQ;
+                    const kalmanGain = predictedVar / (predictedVar + measurementNoiseR);
+
+                    newEffectiveTaxRate = Math.round((priorTaxPct + kalmanGain * (observedTaxPct - priorTaxPct)) * 100) / 100;
+                    newKalmanVariance = Math.round((1 - kalmanGain) * predictedVar * 100) / 100;
+                    calibrationSource = 'kalman-1d';
                 }
+            } else if (analysis.kind === 'deposit-detected' || analysis.kind === 'withdrawal-detected') {
+                // Protege a taxa aprendida contra saltos de aporte/resgate
+                calibrationSource = 'outlier-guarded';
             }
         }
 
@@ -466,20 +545,57 @@ export const usePiggybankStore = defineStore('piggybank', () => {
         if (newEffectiveTaxRate !== undefined) {
             payload.effective_tax_rate = newEffectiveTaxRate;
         }
+        if (newKalmanVariance !== undefined) {
+            payload.kalman_variance = newKalmanVariance;
+        }
 
         await updatePiggybank(id_piggybank, payload);
 
         let proventoSync = null;
-        if (syncToProventos && diff >= 0.01) {
-            proventoSync = await upsertMonthlyProventoIncome(piggy, diff);
+        if (syncToProventos && organicYield >= 0.01) {
+            proventoSync = await upsertMonthlyProventoIncome(piggy, organicYield);
         }
 
         return {
-            diff,
+            diff: analysis.rawDiff,
+            organicYieldBrl: organicYield,
+            capitalJumpBrl: analysis.capitalJumpBrl,
+            reconciliationKind: analysis.kind,
             calibratedTaxPct: newEffectiveTaxRate,
             calibrationSource,
             proventoSync
         };
+    };
+
+    // Permite que o usuário edite diretamente o ganho por dia útil (ex: "+R$ 2,70/dia") e recalibra o ritmo da caixinha na hora
+    const calibrateFromDailyNetYield = async (id_piggybank: string, exactDailyNetBrl: number) => {
+        const piggy = piggybanks.value.find(p => p.id_piggybank === id_piggybank);
+        if (!piggy) return null;
+
+        const amt = Number(piggy.current_amount || 0);
+        const cleanDailyNet = Math.max(0, Number(exactDailyNetBrl) || 0);
+        if (amt <= 0 || cleanDailyNet <= 0) return null;
+
+        const dailyGrossRate = getDailyBusinessYieldRate(piggy);
+        const dailyGrossBrl = amt * dailyGrossRate;
+
+        if (!isTaxExemptProduct(piggy) && dailyGrossBrl >= cleanDailyNet && dailyGrossBrl > 0.01) {
+            const impliedTaxPct = Math.round(Math.min(95, Math.max(0, (1 - cleanDailyNet / dailyGrossBrl) * 100)) * 100) / 100;
+            await updatePiggybank(id_piggybank, { effective_tax_rate: impliedTaxPct });
+            return { mode: 'tax-calibrated' as const, effective_tax_rate: impliedTaxPct };
+        } else {
+            // Se o ganho diário líquido informado for maior que o bruto na taxa atual (ou produto isento), ajusta o % do CDI equivalente
+            const irPct = isTaxExemptProduct(piggy) ? 0 : getEstimatedIrRatePct(piggy);
+            const targetDailyGrossRate = (cleanDailyNet / amt) / Math.max(0.1, 1 - irPct / 100);
+            const cdiAnnualDecimal = marketRates.value.cdiAnnualPct / 100;
+            const baseDailyCdi = Math.pow(1 + cdiAnnualDecimal, 1 / 252) - 1;
+            if (baseDailyCdi > 0) {
+                const newCdiRate = Math.round((targetDailyGrossRate / baseDailyCdi) * 100 * 10) / 10;
+                await updatePiggybank(id_piggybank, { indexer: 'CDI', rate_value: newCdiRate });
+                return { mode: 'rate-calibrated' as const, rate_value: newCdiRate };
+            }
+        }
+        return null;
     };
 
     const getLocalMetaMap = (): Record<string, PiggybankMeta> => {
@@ -515,6 +631,12 @@ export const usePiggybankStore = defineStore('piggybank', () => {
         if (meta.effective_tax_rate !== undefined && meta.effective_tax_rate !== null) {
             tags.push(`IR:${Number(meta.effective_tax_rate)}%`);
         }
+        if (meta.kalman_variance !== undefined && meta.kalman_variance !== null) {
+            tags.push(`KV:${Number(meta.kalman_variance)}`);
+        }
+        if (meta.last_yield_date) {
+            tags.push(`SYNC:${String(meta.last_yield_date).slice(0, 10)}`);
+        }
         return tags.length > 0 ? `${cleanBase} | ${tags.join(' • ')}` : cleanBase;
     };
 
@@ -533,6 +655,8 @@ export const usePiggybankStore = defineStore('piggybank', () => {
         let parsedLiquidity: LiquidityType = (row.liquidity || localMeta.liquidity || 'daily') as LiquidityType;
         let parsedMaturity: string | null = row.maturity_date || localMeta.maturity_date || null;
         let parsedTaxRate: number | null | undefined = row.effective_tax_rate ?? localMeta.effective_tax_rate ?? null;
+        let parsedKalmanVar: number | null | undefined = row.kalman_variance ?? localMeta.kalman_variance ?? null;
+        let parsedLastYieldDate: string | null = row.last_yield_date || localMeta.last_yield_date || null;
 
         if (metaPart) {
             const segments = metaPart.split('•').map(s => s.trim()).filter(Boolean);
@@ -540,6 +664,8 @@ export const usePiggybankStore = defineStore('piggybank', () => {
                 const rateMatch = seg.match(/^(CDI|PREFIXADO|IPCA|SELIC|NONE)\s*:\s*([\d.,]+)%?$/i);
                 const vencMatch = seg.match(/^VENC\s*:\s*(\d{4}-\d{2}-\d{2})/i);
                 const irMatch = seg.match(/^IR\s*:\s*([\d.,]+)%?$/i);
+                const kvMatch = seg.match(/^KV\s*:\s*([\d.,]+)$/i);
+                const syncMatch = seg.match(/^SYNC\s*:\s*(\d{4}-\d{2}-\d{2})/i);
                 if (rateMatch) {
                     parsedIndexer = rateMatch[1]!.toUpperCase() as YieldIndexer;
                     parsedRate = parseFloat(rateMatch[2]!.replace(',', '.')) || 0;
@@ -548,6 +674,10 @@ export const usePiggybankStore = defineStore('piggybank', () => {
                     parsedMaturity = vencMatch[1]!;
                 } else if (irMatch) {
                     parsedTaxRate = parseFloat(irMatch[1]!.replace(',', '.'));
+                } else if (kvMatch) {
+                    parsedKalmanVar = parseFloat(kvMatch[1]!.replace(',', '.'));
+                } else if (syncMatch) {
+                    parsedLastYieldDate = syncMatch[1]!;
                 } else if (!parsedProduct) {
                     parsedProduct = seg;
                 }
@@ -570,7 +700,9 @@ export const usePiggybankStore = defineStore('piggybank', () => {
             rate_value: parsedRate,
             liquidity: parsedLiquidity,
             maturity_date: parsedMaturity,
-            effective_tax_rate: parsedTaxRate
+            effective_tax_rate: parsedTaxRate,
+            kalman_variance: parsedKalmanVar,
+            last_yield_date: parsedLastYieldDate
         };
     };
 
@@ -667,7 +799,8 @@ export const usePiggybankStore = defineStore('piggybank', () => {
                 maturity_date: updates.maturity_date !== undefined ? updates.maturity_date : current?.maturity_date,
                 last_yield_date: updates.last_yield_date !== undefined ? updates.last_yield_date : current?.last_yield_date,
                 total_yield_earned: updates.total_yield_earned ?? current?.total_yield_earned,
-                effective_tax_rate: updates.effective_tax_rate !== undefined ? updates.effective_tax_rate : current?.effective_tax_rate
+                effective_tax_rate: updates.effective_tax_rate !== undefined ? updates.effective_tax_rate : current?.effective_tax_rate,
+                kalman_variance: updates.kalman_variance !== undefined ? updates.kalman_variance : current?.kalman_variance
             };
 
             const baseTitle = updates.title ?? current?.title ?? 'Conta Digital';
@@ -798,8 +931,10 @@ export const usePiggybankStore = defineStore('piggybank', () => {
         hasCalibratedTaxRate,
         getEstimatedIrRatePct,
         getPendingYieldEstimate,
+        analyzeBalanceReconciliation,
         applyEstimatedYield,
         reconcileRealBankBalance,
+        calibrateFromDailyNetYield,
         fetchPiggybanks,
         createPiggybank,
         updatePiggybank,
