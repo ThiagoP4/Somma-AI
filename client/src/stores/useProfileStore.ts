@@ -45,7 +45,7 @@ export const useProfileStore = defineStore('profile', {
 
                 this.userId = authData.user.id;
                 this.userEmail = authData.user.email || '';
-                this.userPhone = authData.user.phone || '';
+                this.userPhone = (authData.user.user_metadata?.phone as string) || authData.user.phone || '';
 
                 // Passo 2: Pegar da tabela customizada
                 const { data: profileData } = await supabase

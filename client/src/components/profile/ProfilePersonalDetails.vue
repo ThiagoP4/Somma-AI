@@ -18,6 +18,18 @@ const applyCpfMask = () => {
     profileStore.userCpf = v;
 };
 
+const applyPrimaryPhoneMask = () => {
+    let v = profileStore.userPhone?.replace(/\D/g, '') || '';
+    if (v.length > 11) v = v.slice(0, 11);
+
+    if (v.length > 2) {
+        v = v.replace(/^(\d{2})(\d)/g, '($1) $2');
+        v = v.replace(/(\d)(\d{4})$/, '$1-$2');
+    }
+
+    profileStore.userPhone = v;
+};
+
 const applyPhoneMask = () => {
     let v = profileStore.userSecondPhone?.replace(/\D/g, '') || '';
     if (v.length > 11) v = v.slice(0, 11);
@@ -35,6 +47,9 @@ const savePersonalData = async () => {
     try {
         const { error: authError } = await supabase.auth.updateUser({
             email: profileStore.userEmail,
+            data: {
+                phone: profileStore.userPhone
+            }
         });
         
         if (authError) throw authError;
@@ -91,8 +106,8 @@ const savePersonalData = async () => {
                     <input type="text" id="cpf" v-model="profileStore.userCpf" @input="applyCpfMask" maxlength="14" placeholder="000.000.000-00">
                 </div>
                 <div class="profile-card-content-item">
-                    <label for="phone">Telefone Principal (Auth)</label>
-                    <input type="tel" id="phone" v-model="profileStore.userPhone" disabled title="Gerenciado pelo provedor de segurança.">
+                    <label for="phone">Telefone Principal</label>
+                    <input type="tel" id="phone" v-model="profileStore.userPhone" @input="applyPrimaryPhoneMask" maxlength="15" placeholder="(XX) 99999-9999">
                 </div>
                 <div class="profile-card-content-item">
                     <label for="second_phone">Telefone Adicional / WhatsApp</label>

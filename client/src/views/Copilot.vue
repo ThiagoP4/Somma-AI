@@ -2,8 +2,8 @@
     import { ref, onMounted, nextTick, computed, watch } from 'vue';
     import { storeToRefs } from 'pinia';
     import {
-        PhSparkle, PhRobot, PhPaperPlaneTilt, PhUser,
-        PhShieldCheck, PhLightning, PhArrowsClockwise
+        PhSparkle, PhPaperPlaneTilt, PhUser,
+        PhShieldCheck, PhLightning, PhArrowsClockwise, PhTrendUp, PhCreditCard, PhWallet
     } from '@phosphor-icons/vue';
     import { supabase } from '../services/supabase';
     import { useProfileStore } from '../stores/useProfileStore';
@@ -32,12 +32,23 @@
     const isTyping = ref(false);
     const chatContainer = ref<HTMLElement | null>(null);
 
-    const getWelcomeText = () =>
-        'Olá! Sou o Somma Copilot. Já carreguei seu fluxo do mês, fatura do cartão, tendência dos próximos 3 meses e sua carteira de investimentos. Como posso te ajudar hoje?';
-
     const handleResetChat = () => {
-        financeStore.resetCopilotChat(getWelcomeText());
+        financeStore.resetCopilotChat();
     };
+
+    const firstName = computed(() => {
+        const raw = (profileStore.userName || '').trim();
+        return raw ? raw.split(' ')[0] : 'você';
+    });
+
+    const totalInvestedWealth = computed(() => {
+        const fixed = piggybankStore.piggybanks.reduce((acc, p) => acc + Number(p.current_amount || 0), 0);
+        const variable = assetsStore.assets.reduce(
+            (acc, a) => acc + Number(a.quantity || 0) * Number(a.current_price || 0),
+            0
+        );
+        return fixed + variable;
+    });
 
     // Contexto Financeiro Real para alimentar o Motor Zero-Knowledge (calculado localmente)
     const monthlyIncomes = ref(0);
@@ -227,13 +238,11 @@
         }
         await loadFinancialContext();
 
-        if (messages.value.length === 0) {
-            messages.value.push({
-                id: Date.now(),
-                role: 'ai',
-                content: getWelcomeText()
-            });
+        // Remove a mensagem genérica antiga se era a única mensagem salva na sessão
+        if (messages.value.length === 1 && messages.value[0]?.role === 'ai' && messages.value[0].content.startsWith('Olá! Sou o Somma Copilot.')) {
+            messages.value = [];
         }
+
         await nextTick();
         if (chatContainer.value) {
             chatContainer.value.scrollTop = chatContainer.value.scrollHeight;
@@ -526,256 +535,363 @@
 
 <template>
     <div class="copilot-layout">
-        <!-- Cabeçalho -->
-        <header class="ai-header">
-            <div class="header-left">
-                <div class="icon-box">
-                    <PhSparkle size="20" weight="fill"/>
-                </div>
-                <div class="header-titles">
-                    <div class="title-row">
-                        <h1>Somma Copilot IA</h1>
-                    </div>
-                    <p class="header-sub">Consultor financeiro baseado no seu fluxo, faturas e investimentos</p>
-                </div>
+        <!-- Barra Superior Compacta com Pílulas de Contexto ao Vivo -->
+        <header class="ai-topbar">
+            <div class="topbar-context-pills">
+                <span class="live-ctx-pill" :class="freeMonthlyCashFlow >= 0 ? 'pill-positive' : 'pill-danger'">
+                    <PhWallet size="13" weight="fill" />
+                    <span>Sobra do mês: <strong>{{ formatBrl(freeMonthlyCashFlow) }}</strong></span>
+                </span>
+
+                <span class="live-ctx-pill">
+                    <PhCreditCard size="13" weight="fill" />
+                    <span>Fatura: <strong>{{ formatBrl(monthlyCreditCardInvoice) }}</strong></span>
+                </span>
+
+                <span class="live-ctx-pill pill-wealth" v-if="totalInvestedWealth > 0">
+                    <PhTrendUp size="13" weight="bold" />
+                    <span>Guardado: <strong>{{ formatBrl(totalInvestedWealth) }}</strong></span>
+                </span>
             </div>
+
             <button
+                v-if="messages.length > 0"
                 type="button"
                 class="btn-secondary reset-chat-btn"
                 @click="handleResetChat"
                 title="Iniciar uma nova conversa limpa"
                 aria-label="Nova Conversa"
             >
-                <PhArrowsClockwise size="15" weight="bold" />
+                <PhArrowsClockwise size="14" weight="bold" />
                 <span class="reset-btn-text">Nova Conversa</span>
             </button>
         </header>
 
-        <div class="copilot-workspace">
-            <!-- CHAT FULL-WIDTH -->
-            <div class="chat-column">
-                <main class="chat-area" ref="chatContainer" aria-live="polite">
-                    <div class="messages-list">
-                        <div
-                            v-for="msg in messages"
-                            :key="msg.id"
-                            :class="['message-wrapper', msg.role === 'user' ? 'is-user' : 'is-ai']"
+        <!-- Área Principal de Conversa (Centralizada estilo Claude / ChatGPT) -->
+        <main class="chat-viewport" ref="chatContainer" aria-live="polite">
+            <div class="chat-center-track" :class="{ 'is-empty': messages.length === 0 && !isTyping }">
+                <!-- TELA DE BOAS-VINDAS QUANDO A CONVERSA ESTÁ VAZIA -->
+                <div v-if="messages.length === 0 && !isTyping" class="empty-hero-stage">
+                    <div class="hero-orb">
+                        <PhSparkle size="26" weight="fill" />
+                    </div>
+                    <h1 class="hero-greeting">Como posso ajudar seu bolso hoje, {{ firstName }}?</h1>
+                    <p class="hero-subtitle">
+                        Seu fluxo de {{ PT_MONTH_SHORT[selectedMonth] }}/{{ selectedYear }}, faturas e investimentos já estão sincronizados.
+                    </p>
+
+                    <div class="starter-cards-grid">
+                        <button type="button" class="starter-card" @click="runOfflineDiagnosticInChat">
+                            <div class="sc-icon emerald">
+                                <PhShieldCheck size="18" weight="fill" />
+                            </div>
+                            <div class="sc-text">
+                                <strong>Raio-X instantâneo do mês</strong>
+                                <span>Entradas, gastos, projeção e próximos 3 meses</span>
+                            </div>
+                        </button>
+
+                        <button
+                            type="button"
+                            class="starter-card"
+                            @click="sendQuickPrompt('Quero fazer uma compra de R$ 600. Vale mais pagar à vista no Pix ou parcelar sem juros?')"
                         >
-                            <div class="avatar" v-if="msg.role === 'ai'">
-                                <PhRobot size="18" weight="duotone" />
+                            <div class="sc-icon indigo">
+                                <PhLightning size="18" weight="fill" />
                             </div>
-
-                            <div v-if="msg.role === 'ai'" class="message-bubble markdown-body" v-html="renderMarkdown(msg.content)"></div>
-                            <div v-else class="message-bubble">{{ msg.content }}</div>
-
-                            <div class="avatar" v-if="msg.role === 'user'">
-                                <img v-if="profileStore.avatarUrl" :src="profileStore.avatarUrl" class="user-avatar-img" alt="User" />
-                                <PhUser v-else size="18" weight="regular"/>
+                            <div class="sc-text">
+                                <strong>À vista no Pix ou parcelado?</strong>
+                                <span>Simular compra de R$ 600 contra seu CDI atual</span>
                             </div>
+                        </button>
+
+                        <button
+                            type="button"
+                            class="starter-card"
+                            @click="sendQuickPrompt('Analise minha fatura do cartão vs. gastos diretos neste mês. Onde consigo enxugar?')"
+                        >
+                            <div class="sc-icon purple">
+                                <PhCreditCard size="18" weight="fill" />
+                            </div>
+                            <div class="sc-text">
+                                <strong>Analisar fatura e categorias</strong>
+                                <span>Onde estão os maiores pesos do orçamento</span>
+                            </div>
+                        </button>
+
+                        <button
+                            type="button"
+                            class="starter-card"
+                            @click="sendQuickPrompt('Com a sobra livre deste mês, quanto posso aportar com segurança nos meus investimentos?')"
+                        >
+                            <div class="sc-icon amber">
+                                <PhTrendUp size="18" weight="bold" />
+                            </div>
+                            <div class="sc-text">
+                                <strong>Planejar aporte do mês</strong>
+                                <span>Quanto investir mantendo folga no caixa</span>
+                            </div>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- HISTÓRICO DE MENSAGENS QUANDO EM CONVERSA -->
+                <div v-else class="messages-list">
+                    <div
+                        v-for="msg in messages"
+                        :key="msg.id"
+                        :class="['message-wrapper', msg.role === 'user' ? 'is-user' : 'is-ai']"
+                    >
+                        <div class="avatar" v-if="msg.role === 'ai'">
+                            <PhSparkle size="16" weight="fill" />
                         </div>
 
-                        <div class="message-wrapper is-ai" v-if="isTyping">
-                            <div class="avatar">
-                                <PhRobot size="18" weight="duotone"/>
-                            </div>
-                            <div class="message-bubble typing-indicator">
-                                <span></span><span></span><span></span>
-                            </div>
+                        <div v-if="msg.role === 'ai'" class="message-bubble markdown-body" v-html="renderMarkdown(msg.content)"></div>
+                        <div v-else class="message-bubble">{{ msg.content }}</div>
+
+                        <div class="avatar" v-if="msg.role === 'user'">
+                            <img v-if="profileStore.avatarUrl" :src="profileStore.avatarUrl" class="user-avatar-img" alt="User" />
+                            <PhUser v-else size="16" weight="bold"/>
                         </div>
                     </div>
-                </main>
 
-                <!-- Sugestões Rápidas -->
-                <div class="quick-prompts">
+                    <div class="message-wrapper is-ai" v-if="isTyping">
+                        <div class="avatar">
+                            <PhSparkle size="16" weight="fill"/>
+                        </div>
+                        <div class="message-bubble typing-indicator">
+                            <span></span><span></span><span></span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+
+        <!-- DOCK DE DIGITAÇÃO FLUTUANTE CENTRALIZADO -->
+        <footer class="composer-dock">
+            <div class="composer-center-track">
+                <!-- Chips rápidos discretos quando já há conversa em andamento -->
+                <div v-if="messages.length > 0" class="quick-prompts">
                     <button type="button" class="prompt-chip offline-chip" @click="runOfflineDiagnosticInChat">
-                        <PhShieldCheck size="14" weight="fill" />
+                        <PhShieldCheck size="13" weight="fill" />
                         Resumo do Mês
                     </button>
-                    <button type="button" class="prompt-chip" @click="sendQuickPrompt('Quero comprar um produto de R$ 300 em 3x, vale a pena agora?')">
+                    <button type="button" class="prompt-chip" @click="sendQuickPrompt('Quero comprar algo de R$ 300 em 3x, vale a pena?')">
                         <PhLightning size="13" weight="fill" />
                         Simular R$ 300 em 3x
                     </button>
-                    <button type="button" class="prompt-chip" @click="sendQuickPrompt('Analise meus gastos diretos vs. fatura do cartão e como posso economizar melhor.')">
-                        Analisar Fatura & Gastos
+                    <button type="button" class="prompt-chip" @click="sendQuickPrompt('Quanto posso aportar este mês sem apertar meu caixa?')">
+                        Quanto investir este mês?
                     </button>
                 </div>
 
-                <footer class="input-area">
-                    <form class="input-wrapper" @submit.prevent="sendMessage()">
-                        <input
-                            type="text"
-                            v-model="promptText"
-                            placeholder="Pergunte sobre compras, faturas ou metas..."
-                            class="ai-input"
-                            enterkeyhint="send"
-                            autocomplete="off"
-                            :disabled="isTyping"
-                        />
-                        <button
-                            type="submit"
-                            class="send-btn"
-                            :disabled="!promptText.trim() || isTyping"
-                            aria-label="Enviar mensagem"
-                        >
-                            <PhPaperPlaneTilt size="19" weight="fill" />
-                        </button>
-                    </form>
-                </footer>
+                <form class="composer-pill" @submit.prevent="sendMessage()">
+                    <input
+                        type="text"
+                        v-model="promptText"
+                        placeholder="Pergunte sobre uma compra, desconto à vista, fatura ou investimentos..."
+                        class="composer-input"
+                        enterkeyhint="send"
+                        autocomplete="off"
+                        :disabled="isTyping"
+                    />
+                    <button
+                        type="submit"
+                        class="composer-send-btn"
+                        :disabled="!promptText.trim() || isTyping"
+                        aria-label="Enviar mensagem"
+                    >
+                        <PhPaperPlaneTilt size="18" weight="fill" />
+                    </button>
+                </form>
             </div>
-        </div>
+        </footer>
     </div>
 </template>
 
 <style scoped>
     .text-success { color: var(--success-text); }
     .text-danger { color: var(--danger-text); }
-    .w-full { width: 100%; }
 
     .copilot-layout {
         display: flex;
         flex-direction: column;
-        height: calc(100vh - 115px);
-        gap: 1.15rem;
+        height: calc(100vh - 110px);
+        position: relative;
     }
 
-    .ai-header {
+    /* === TOPO COM PÍLULAS DE CONTEXTO AO VIVO === */
+    .ai-topbar {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        flex-wrap: wrap;
-        gap: 1rem;
-        padding-bottom: 1rem;
-        border-bottom: 1px solid var(--border-color);
-    }
-
-    .header-left {
-        display: flex;
-        align-items: center;
-        gap: 0.9rem;
-    }
-
-    .icon-box {
-        background: var(--primary-gradient);
-        width: 42px;
-        height: 42px;
-        border-radius: 11px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: white;
-        box-shadow: 0 4px 12px var(--primary-glow);
+        gap: 0.75rem;
+        padding-bottom: 0.75rem;
         flex-shrink: 0;
     }
 
-    .title-row {
+    .topbar-context-pills {
         display: flex;
         align-items: center;
-        flex-wrap: wrap;
-        gap: 0.65rem;
+        gap: 0.5rem;
+        overflow-x: auto;
+        scrollbar-width: none;
     }
 
-    .header-titles h1 {
-        margin: 0;
-        font-size: 1.35rem;
-        font-weight: 700;
-        letter-spacing: -0.02em;
+    .topbar-context-pills::-webkit-scrollbar {
+        display: none;
     }
 
-    .header-titles p {
-        margin: 2px 0 0 0;
-        font-size: 0.85rem;
+    .live-ctx-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0.36rem 0.8rem;
+        border-radius: 99px;
+        background: var(--bg-card);
+        border: 1px solid var(--border-color);
         color: var(--text-secondary);
+        font-size: 0.76rem;
+        font-weight: 500;
+        white-space: nowrap;
+        font-feature-settings: "tnum";
+    }
+
+    .live-ctx-pill strong {
+        color: var(--text-primary);
+        font-weight: 700;
+    }
+
+    .live-ctx-pill.pill-positive {
+        border-color: rgba(16, 185, 129, 0.28);
+        background: rgba(16, 185, 129, 0.08);
+    }
+
+    .live-ctx-pill.pill-positive strong {
+        color: var(--success-text);
+    }
+
+    .live-ctx-pill.pill-danger {
+        border-color: rgba(239, 68, 68, 0.3);
+        background: rgba(239, 68, 68, 0.08);
+    }
+
+    .live-ctx-pill.pill-wealth {
+        border-color: rgba(99, 102, 241, 0.28);
+        background: rgba(99, 102, 241, 0.08);
     }
 
     .reset-chat-btn {
-        padding: 0.45rem 0.85rem;
-        font-size: 0.8rem;
+        padding: 0.4rem 0.8rem;
+        font-size: 0.78rem;
+        border-radius: 99px;
         display: inline-flex;
         align-items: center;
         gap: 0.4rem;
         flex-shrink: 0;
     }
 
-    .context-pill {
-        display: inline-flex;
+    /* === PALCO DE CONVERSA CENTRALIZADO (ESTILO CLAUDE / CHATGPT) === */
+    .chat-viewport {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
         align-items: center;
-        gap: 4px;
-        font-size: 0.72rem;
-        font-weight: 600;
-        padding: 2px 9px;
+        padding: 1rem 0.5rem 1.25rem;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(148, 163, 184, 0.2) transparent;
+    }
+
+    .chat-viewport::-webkit-scrollbar {
+        width: 5px;
+    }
+
+    .chat-viewport::-webkit-scrollbar-thumb {
+        background: rgba(148, 163, 184, 0.2);
         border-radius: 99px;
     }
 
-    .context-pill.unlocked {
-        background: var(--success-bg);
-        color: var(--success-text);
-        border: 1px solid rgba(16, 185, 129, 0.25);
-    }
-
-    .context-pill.locked {
-        background: rgba(245, 158, 11, 0.12);
-        color: #F59E0B;
-        border: 1px solid rgba(245, 158, 11, 0.25);
-    }
-
-    .context-pill.privacy {
-        background: rgba(99, 102, 241, 0.12);
-        color: var(--primary-color);
-        border: 1px solid rgba(99, 102, 241, 0.28);
-    }
-
-    /* === WORKSPACE 2 COLUNAS === */
-    .copilot-workspace {
-        flex: 1;
-        min-height: 0;
-        display: grid;
-        grid-template-columns: 1fr;
-        gap: 1.25rem;
-    }
-
-    .copilot-workspace.with-simulator {
-        grid-template-columns: minmax(0, 1.35fr) minmax(340px, 0.9fr);
-    }
-
-    .chat-column {
+    .chat-center-track {
+        width: 100%;
+        max-width: 780px;
         display: flex;
         flex-direction: column;
-        min-height: 0;
+        flex: 1;
+    }
+
+    .chat-center-track.is-empty {
+        justify-content: center;
+    }
+
+    /* === HERO DE BOAS-VINDAS (ESTADO VAZIO) === */
+    .empty-hero-stage {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        padding: 1.5rem 0.5rem;
+    }
+
+    .hero-orb {
+        width: 54px;
+        height: 54px;
+        border-radius: 16px;
+        background: var(--primary-gradient);
+        color: white;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 10px 28px rgba(99, 102, 241, 0.4);
+        margin-bottom: 1.15rem;
+    }
+
+    .hero-greeting {
+        margin: 0 0 0.4rem 0;
+        font-size: 1.65rem;
+        font-weight: 800;
+        letter-spacing: -0.025em;
+        color: var(--text-primary);
+    }
+
+    .hero-subtitle {
+        margin: 0 0 1.85rem 0;
+        font-size: 0.9rem;
+        color: var(--text-secondary);
+        max-width: 480px;
+    }
+
+    .starter-cards-grid {
+        width: 100%;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.75rem;
+    }
+
+    .starter-card {
         background: var(--bg-card);
         border: 1px solid var(--border-color);
-        border-radius: 16px;
-        overflow: hidden;
-        box-shadow: var(--shadow-sm);
-    }
-
-    .chat-area {
-        flex: 1;
-        overflow-y: auto;
-        padding: 1.5rem;
+        border-radius: 15px;
+        padding: 0.95rem 1.05rem;
         display: flex;
-        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.8rem;
+        text-align: left;
+        cursor: pointer;
+        font-family: inherit;
+        transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
     }
 
-    .messages-list {
-        display: flex;
-        flex-direction: column;
-        gap: 1.25rem;
-        width: 100%;
+    .starter-card:hover {
+        transform: translateY(-2px);
+        border-color: rgba(99, 102, 241, 0.45);
+        box-shadow: var(--shadow-md);
     }
 
-    .message-wrapper {
-        display: flex;
-        gap: 10px;
-        align-items: flex-end;
-    }
-
-    .message-wrapper.is-user {
-        justify-content: flex-end;
-    }
-
-    .avatar {
-        width: 34px;
-        height: 34px;
+    .sc-icon {
+        width: 36px;
+        height: 36px;
         border-radius: 10px;
         display: flex;
         align-items: center;
@@ -783,15 +899,70 @@
         flex-shrink: 0;
     }
 
+    .sc-icon.emerald { background: rgba(16, 185, 129, 0.14); color: #10B981; }
+    .sc-icon.indigo { background: rgba(99, 102, 241, 0.16); color: #818CF8; }
+    .sc-icon.purple { background: rgba(168, 85, 247, 0.16); color: #C084FC; }
+    .sc-icon.amber { background: rgba(245, 158, 11, 0.14); color: #F59E0B; }
+
+    .sc-text {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        min-width: 0;
+    }
+
+    .sc-text strong {
+        font-size: 0.85rem;
+        font-weight: 700;
+        color: var(--text-primary);
+    }
+
+    .sc-text span {
+        font-size: 0.74rem;
+        color: var(--text-secondary);
+        line-height: 1.35;
+    }
+
+    /* === MENSAGENS === */
+    .messages-list {
+        display: flex;
+        flex-direction: column;
+        gap: 1.25rem;
+        width: 100%;
+        padding-bottom: 0.5rem;
+    }
+
+    .message-wrapper {
+        display: flex;
+        gap: 11px;
+        align-items: flex-start;
+    }
+
+    .message-wrapper.is-user {
+        justify-content: flex-end;
+    }
+
+    .avatar {
+        width: 32px;
+        height: 32px;
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        margin-top: 2px;
+    }
+
     .is-ai .avatar {
-        background-color: var(--primary-subtle);
-        color: var(--primary-color);
-        border: 1px solid rgba(99, 102, 241, 0.25);
+        background: var(--primary-gradient);
+        color: white;
+        box-shadow: 0 3px 10px rgba(99, 102, 241, 0.3);
     }
 
     .is-user .avatar {
-        background-color: var(--primary-color);
-        color: white;
+        background-color: var(--bg-elevated);
+        border: 1px solid var(--border-color);
+        color: var(--text-primary);
         overflow: hidden;
     }
 
@@ -803,18 +974,26 @@
 
     .message-bubble {
         padding: 0.95rem 1.2rem;
-        border-radius: 14px;
-        max-width: 82%;
-        font-size: 0.9rem;
-        line-height: 1.55;
+        border-radius: 16px;
+        max-width: 84%;
+        font-size: 0.92rem;
+        line-height: 1.6;
         word-wrap: break-word;
     }
 
     .is-ai .message-bubble {
-        background-color: var(--bg-elevated);
+        background-color: var(--bg-card);
         color: var(--text-primary);
-        border-bottom-left-radius: 4px;
+        border-top-left-radius: 5px;
         border: 1px solid var(--border-color);
+        box-shadow: var(--shadow-sm);
+    }
+
+    .is-user .message-bubble {
+        background: var(--primary-color);
+        color: white;
+        border-top-right-radius: 5px;
+        white-space: pre-line;
     }
 
     .markdown-body :deep(p) {
@@ -830,7 +1009,7 @@
     .markdown-body :deep(h3),
     .markdown-body :deep(h4) {
         margin: 0.75rem 0 0.4rem 0;
-        font-size: 0.95rem;
+        font-size: 0.96rem;
         font-weight: 700;
         color: var(--text-primary);
     }
@@ -864,36 +1043,47 @@
         padding: 0.1rem 0.38rem;
         border-radius: 5px;
         font-size: 0.82rem;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
-    
-    .is-user .message-bubble {
-        background: var(--primary-color);
-        color: var(--text-inverse);
-        border-bottom-right-radius: 4px;
-        white-space: pre-line;
+
+    /* === DOCK DE COMPOSIÇÃO FLUTUANTE === */
+    .composer-dock {
+        width: 100%;
+        display: flex;
+        justify-content: center;
+        padding-top: 0.5rem;
+        flex-shrink: 0;
+    }
+
+    .composer-center-track {
+        width: 100%;
+        max-width: 780px;
+        display: flex;
+        flex-direction: column;
+        gap: 0.55rem;
     }
 
     .quick-prompts {
         display: flex;
-        gap: 0.5rem;
-        padding: 0.5rem 1.25rem;
+        gap: 0.45rem;
         overflow-x: auto;
-        border-top: 1px solid var(--border-subtle);
-        background: var(--bg-card);
+        scrollbar-width: none;
+    }
+
+    .quick-prompts::-webkit-scrollbar {
+        display: none;
     }
 
     .prompt-chip {
         display: inline-flex;
         align-items: center;
         gap: 5px;
-        background: var(--bg-elevated);
+        background: var(--bg-card);
         border: 1px solid var(--border-color);
         color: var(--text-secondary);
         font-family: inherit;
-        font-size: 0.76rem;
+        font-size: 0.75rem;
         font-weight: 600;
-        padding: 0.4rem 0.75rem;
+        padding: 0.38rem 0.8rem;
         border-radius: 99px;
         cursor: pointer;
         white-space: nowrap;
@@ -912,75 +1102,75 @@
         color: #10B981;
     }
 
-    .prompt-chip.offline-chip:hover {
-        background: rgba(16, 185, 129, 0.2);
-        border-color: #10B981;
-        color: #34D399;
-    }
-
-    .input-area {
-        padding: 0.95rem 1.25rem;
-        background-color: var(--bg-card);
-        border-top: 1px solid var(--border-color);
-    }
-    
-    .input-wrapper {
+    .composer-pill {
         display: flex;
-        gap: 10px;
-        width: 100%;
         align-items: center;
+        gap: 0.6rem;
+        background: var(--bg-card);
+        border: 1.5px solid var(--border-color);
+        border-radius: 18px;
+        padding: 0.45rem 0.55rem 0.45rem 1.15rem;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+        transition: border-color 0.18s ease, box-shadow 0.18s ease;
     }
 
-    .ai-input {
+    .composer-pill:focus-within {
+        border-color: var(--primary-color);
+        box-shadow: 0 10px 32px rgba(99, 102, 241, 0.18);
+    }
+
+    .composer-input {
         flex: 1;
-        background-color: var(--bg-input);
-        border: 1px solid var(--border-color);
-        padding: 0.75rem 1.15rem;
-        border-radius: 12px;
+        min-width: 0;
+        border: none !important;
+        background: transparent !important;
         color: var(--text-primary);
-        font-size: 0.9rem;
+        font-size: 0.94rem;
+        padding: 0.5rem 0 !important;
+        outline: none !important;
+        box-shadow: none !important;
     }
 
-    .send-btn {
-        background: var(--primary-color);
-        color: var(--text-inverse);
+    .composer-send-btn {
+        width: 40px;
+        height: 40px;
+        border-radius: 13px;
         border: none;
-        width: 42px;
-        height: 42px;
-        border-radius: 11px;
+        background: var(--primary-color);
+        color: white;
         display: flex;
         align-items: center;
         justify-content: center;
         cursor: pointer;
-        transition: transform 0.15s, background-color 0.15s;
         flex-shrink: 0;
+        transition: transform 0.15s ease, background-color 0.15s ease;
     }
 
-    .send-btn:hover:not(:disabled) {
+    .composer-send-btn:hover:not(:disabled) {
         background: var(--primary-hover);
         transform: translateY(-1px);
     }
 
-    .send-btn:disabled {
-        opacity: 0.5;
+    .composer-send-btn:disabled {
+        opacity: 0.4;
         cursor: not-allowed;
     }
 
     .typing-indicator {
         display: flex;
-        gap: 4px;
+        gap: 5px;
         align-items: center;
-        padding: 0.9rem 1.2rem;
+        padding: 0.9rem 1.15rem;
     }
-    
+
     .typing-indicator span {
         width: 6px;
         height: 6px;
         background-color: var(--text-secondary);
         border-radius: 50%;
-        animation: bounce 1.4s infinite ease-in-out both; 
+        animation: bounce 1.4s infinite ease-in-out both;
     }
-    
+
     .typing-indicator span:nth-child(1) { animation-delay: -0.32s; }
     .typing-indicator span:nth-child(2) { animation-delay: -0.16s; }
 
@@ -989,131 +1179,64 @@
         40% { transform: scale(1); }
     }
 
-    @media (max-width: 1024px) {
-        .copilot-layout {
-            height: calc(100dvh - 88px);
-            gap: 0.65rem;
-        }
-        .chat-column {
-            flex: 1;
-            min-height: 0;
-            height: 100%;
-        }
-    }
-
     @media (max-width: 640px) {
         .copilot-layout {
-            /* Ocupa a tela inteira no celular sem precisar rolar a página por fora */
             height: calc(100dvh - 64px - 1.1rem - env(safe-area-inset-bottom, 0px));
-            margin: -0.6rem -0.35rem -4.8rem -0.35rem;
-            gap: 0.5rem;
+            margin: -0.5rem -0.25rem -4.8rem -0.25rem;
         }
 
-        .ai-header {
-            padding: 0.15rem 0.25rem 0.55rem 0.25rem;
-            gap: 0.5rem;
-            flex-wrap: nowrap;
+        .hero-greeting {
+            font-size: 1.3rem;
         }
 
-        .header-left {
-            gap: 0.6rem;
-            min-width: 0;
-            flex: 1;
+        .hero-subtitle {
+            font-size: 0.82rem;
+            margin-bottom: 1.25rem;
         }
 
-        .icon-box {
-            width: 34px;
-            height: 34px;
-            border-radius: 9px;
+        .starter-cards-grid {
+            grid-template-columns: 1fr;
+            gap: 0.55rem;
         }
 
-        .header-titles {
-            min-width: 0;
+        .starter-card {
+            padding: 0.8rem 0.9rem;
         }
 
-        .header-titles h1 {
-            font-size: 1.05rem;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-
-        .header-sub {
+        .reset-btn-text {
             display: none;
         }
 
         .reset-chat-btn {
-            padding: 0.4rem 0.65rem;
-            font-size: 0.75rem;
+            width: 34px;
             height: 34px;
-            border-radius: 9px;
-        }
-
-        .chat-column {
-            border-radius: 14px;
-        }
-
-        .chat-area {
-            padding: 0.85rem 0.75rem;
-        }
-
-        .messages-list {
-            gap: 0.85rem;
-        }
-
-        .message-wrapper {
-            gap: 7px;
-        }
-
-        .avatar {
-            width: 28px;
-            height: 28px;
-            border-radius: 8px;
+            padding: 0;
+            justify-content: center;
         }
 
         .message-bubble {
             max-width: 88%;
-            padding: 0.75rem 0.95rem;
+            padding: 0.8rem 1rem;
             font-size: 0.88rem;
-            line-height: 1.5;
-            border-radius: 13px;
         }
 
-        .quick-prompts {
-            padding: 0.45rem 0.75rem;
-            gap: 0.4rem;
-            scrollbar-width: none;
+        .composer-dock {
+            padding-bottom: env(safe-area-inset-bottom, 0px);
         }
 
-        .quick-prompts::-webkit-scrollbar {
-            display: none;
+        .composer-pill {
+            padding: 0.35rem 0.45rem 0.35rem 0.9rem;
+            border-radius: 15px;
         }
 
-        .prompt-chip {
-            padding: 0.42rem 0.75rem;
-            font-size: 0.75rem;
-        }
-
-        .input-area {
-            padding: 0.65rem 0.75rem calc(0.65rem + env(safe-area-inset-bottom, 0px));
-        }
-
-        .input-wrapper {
-            gap: 8px;
-        }
-
-        /* 16px evita o auto-zoom forçado do iOS/Android ao tocar no campo de digitação */
-        .ai-input {
+        /* 16px evita auto-zoom no iOS/Android */
+        .composer-input {
             font-size: 16px;
-            padding: 0.65rem 0.9rem;
-            height: 44px;
-            border-radius: 11px;
         }
 
-        .send-btn {
-            width: 44px;
-            height: 44px;
-            border-radius: 11px;
+        .composer-send-btn {
+            width: 42px;
+            height: 42px;
         }
     }
 </style>
