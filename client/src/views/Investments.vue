@@ -20,13 +20,24 @@
     const isConfirmingDeletePiggy = ref(false);
     const piggyIdToDelete = ref<string | null>(null);
 
-    const activeTab = ref<'cofrinhos' | 'ativos'>('cofrinhos');
+    const activeTab = ref<'cofrinhos' | 'rendimentos' | 'ativos'>('cofrinhos');
     const filterType = ref<'all' | 'liquid' | 'locked' | 'maturity'>('all');
     const expandedCardId = ref<string | null>(null);
+    const selectedPiggyForDailyTab = ref<string>('ALL');
 
     const toggleCardExpand = (id: string) => {
         expandedCardId.value = expandedCardId.value === id ? null : id;
     };
+
+    const openDailyYieldTabForPiggy = (piggyId: string) => {
+        selectedPiggyForDailyTab.value = piggyId;
+        activeTab.value = 'rendimentos';
+    };
+
+    const dailyTabPiggybanks = computed(() => {
+        if (selectedPiggyForDailyTab.value === 'ALL') return piggybankStore.piggybanks;
+        return piggybankStore.piggybanks.filter(p => p.id_piggybank === selectedPiggyForDailyTab.value);
+    });
 
     const isCreateModalOpen = ref(false);
     const editingPiggybank = ref<Piggybank | null>(null);
@@ -395,6 +406,14 @@
                 </button>
                 <button
                     class="tab-btn"
+                    :class="{ active: activeTab === 'rendimentos' }"
+                    @click="activeTab = 'rendimentos'"
+                >
+                    <PhCalendarCheck size="18" :weight="activeTab === 'rendimentos' ? 'fill' : 'regular'" />
+                    <span>Rendimentos por Dia</span>
+                </button>
+                <button
+                    class="tab-btn"
                     :class="{ active: activeTab === 'ativos' }"
                     @click="activeTab = 'ativos'"
                 >
@@ -602,12 +621,22 @@
                         <!-- GAVETA EXPANSÍVEL (OCULTA POR PADRÃO — ABRE AO PASSAR O MOUSE OU CLICAR) -->
                         <div class="piggy-expand-drawer" @click.stop>
                             <div class="piggy-expand-inner">
-                                <!-- Tags Essenciais -->
+                                <!-- Tags Essenciais + Atalho para a Aba de Rendimentos por Dia -->
                                 <div class="financial-badges-row">
                                     <span class="fin-badge badge-rate">
                                         <PhTrendUp size="12" weight="bold" />
                                         {{ formatRateBadge(piggy) }}
                                     </span>
+
+                                    <button
+                                        v-if="getAccountDailyYield(piggy, true) > 0"
+                                        type="button"
+                                        class="fin-badge badge-daily clickable-daily-badge"
+                                        title="Abrir extrato de rendimentos por dia desta caixinha"
+                                        @click="openDailyYieldTabForPiggy(piggy.id_piggybank)"
+                                    >
+                                        +{{ formatCurrency(getAccountDailyYield(piggy, true)) }}/dia • Ver extrato →
+                                    </button>
 
                                     <span
                                         v-if="piggy.liquidity === 'maturity'"
@@ -620,52 +649,6 @@
                                     <span v-if="piggy.composes_balance" class="fin-badge badge-composes">
                                         Compõe Saldo
                                     </span>
-                                </div>
-
-                                <!-- ABA / EXTRATO DE RENDIMENTOS POR DIA ÚTIL (Ex: 28/11 +R$ 2,57 | 27/11 +R$ 2,57) -->
-                                <div
-                                    v-if="piggybankStore.getRecentDailyYieldTimeline(piggy, 4).length > 0"
-                                    class="daily-yield-timeline-box"
-                                >
-                                    <div class="dyt-header">
-                                        <span>Rendimentos por dia útil</span>
-                                        <small>Toque num dia se no banco estiver diferente</small>
-                                    </div>
-
-                                    <div class="dyt-pills-grid">
-                                        <button
-                                            v-for="dayItem in piggybankStore.getRecentDailyYieldTimeline(piggy, 4)"
-                                            :key="dayItem.isoDate"
-                                            type="button"
-                                            class="dyt-day-pill"
-                                            :class="{ active: editingDailyYieldKey === `${piggy.id_piggybank}|${dayItem.dateLabel}` }"
-                                            @click="startEditDailyYield(piggy, dayItem.dateLabel, dayItem.netYieldBrl)"
-                                            :title="`${dayItem.weekdayShort} (${dayItem.dateLabel}) • Bruto: +${formatCurrency(dayItem.grossYieldBrl)} — Clique para corrigir`"
-                                        >
-                                            <span class="dyt-date">{{ dayItem.dateLabel }}</span>
-                                            <strong class="dyt-val">+{{ dayItem.netYieldBrl.toFixed(2).replace('.', ',') }}</strong>
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <!-- Mini editor inline quando o usuário clica em qualquer dia ("28/11 +2,57") -->
-                                <div v-if="isEditingDailyForPiggy(piggy.id_piggybank)" class="reconcile-inline-box">
-                                    <label>Quanto rendeu no dia <strong>{{ editingDailyYieldDateLabel }}</strong> no app do banco (R$)?</label>
-                                    <div class="reconcile-input-row">
-                                        <input
-                                            type="number"
-                                            step="0.01"
-                                            min="0"
-                                            v-model.number="dailyYieldInputBrl"
-                                            @keyup.enter="confirmEditDailyYield(piggy)"
-                                        />
-                                        <button class="btn-reconcile-confirm" @click="confirmEditDailyYield(piggy)">
-                                            Recalcular
-                                        </button>
-                                        <button class="btn-reconcile-cancel" @click="editingDailyYieldKey = null">
-                                            ✕
-                                        </button>
-                                    </div>
                                 </div>
 
                                 <!-- Barra de Meta (se tiver meta > 0) -->
@@ -764,7 +747,130 @@
             </template>
         </div>
 
-        <!-- ABA 2: RENDA VARIÁVEL & CRIPTO -->
+        <!-- ABA 2: RENDIMENTOS POR DIA (EXTRATO DEDICADO DE JUROS DIÁRIOS POR CAIXINHA) -->
+        <div v-if="activeTab === 'rendimentos'" class="tab-content">
+            <!-- Resumo Diário & Filtro por Caixinha -->
+            <section class="wealth-summary-bar">
+                <div class="ws-main">
+                    <span class="ws-eyebrow">Extrato de Rendimentos por Dia Útil</span>
+                    <h2 class="ws-total text-success">+{{ formatCurrency(estimatedDailyPassiveIncome) }}/dia útil</h2>
+                </div>
+
+                <div class="ws-stats-row">
+                    <div class="ws-stat">
+                        <span class="ws-lbl">Acumulado em 21 Dias Úteis</span>
+                        <strong class="ws-val text-success">+{{ formatCurrency(estimatedMonthlyPassiveIncome) }}/mês</strong>
+                    </div>
+                    <div class="ws-stat">
+                        <span class="ws-lbl">Rentabilidade Média</span>
+                        <strong class="ws-val">{{ String(weightedCdiPct).replace('.', ',') }}% do CDI</strong>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Chips para filtrar uma caixinha específica ou ver todas -->
+            <div v-if="piggybankStore.piggybanks.length > 0" class="sub-filters">
+                <button
+                    type="button"
+                    class="filter-chip"
+                    :class="{ active: selectedPiggyForDailyTab === 'ALL' }"
+                    @click="selectedPiggyForDailyTab = 'ALL'"
+                >
+                    Todas as Caixinhas ({{ piggybankStore.piggybanks.length }})
+                </button>
+                <button
+                    v-for="p in piggybankStore.piggybanks"
+                    :key="p.id_piggybank"
+                    type="button"
+                    class="filter-chip"
+                    :class="{ active: selectedPiggyForDailyTab === p.id_piggybank }"
+                    @click="selectedPiggyForDailyTab = p.id_piggybank"
+                >
+                    {{ parseBankTitle(p).bankName }} • {{ parseBankTitle(p).productName }}
+                </button>
+            </div>
+
+            <!-- Lista de Extratos Diários de cada Caixinha -->
+            <div v-if="dailyTabPiggybanks.length > 0" class="daily-statements-grid">
+                <div
+                    v-for="piggy in dailyTabPiggybanks"
+                    :key="piggy.id_piggybank"
+                    class="daily-statement-card"
+                    :style="{ borderTop: `3px solid ${getBankBrandColor(piggy.bank_name || piggy.title)}` }"
+                >
+                    <div class="dsc-header">
+                        <div class="piggy-title-area">
+                            <img
+                                v-if="getBankLogoUrl(piggy.bank_name || piggy.title)"
+                                :src="getBankLogoUrl(piggy.bank_name || piggy.title) ?? undefined"
+                                :alt="piggy.title"
+                                class="bank-logo-box"
+                            />
+                            <div v-else class="piggy-icon icon-indigo">
+                                <PhBank weight="duotone" size="22" />
+                            </div>
+                            <div class="piggy-title-stack">
+                                <span class="piggy-title">{{ parseBankTitle(piggy).bankName }} • {{ parseBankTitle(piggy).productName }}</span>
+                                <span class="product-subtitle">
+                                    Saldo: <strong>{{ formatCurrency(piggy.current_amount) }}</strong> • {{ formatRateBadge(piggy) }}
+                                </span>
+                            </div>
+                        </div>
+
+                        <span class="yield-inline-badge">
+                            +{{ formatCurrency(getAccountMonthlyYield(piggy, true)) }}/mês
+                        </span>
+                    </div>
+
+                    <!-- Editor de Calibração quando o usuário clica em uma linha "DD/MM +R$ X,XX" -->
+                    <div v-if="isEditingDailyForPiggy(piggy.id_piggybank)" class="reconcile-inline-box">
+                        <label>
+                            Quanto rendeu no dia <strong>{{ editingDailyYieldDateLabel }}</strong> no app do {{ parseBankTitle(piggy).bankName }} (R$)?
+                        </label>
+                        <div class="reconcile-input-row">
+                            <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                v-model.number="dailyYieldInputBrl"
+                                @keyup.enter="confirmEditDailyYield(piggy)"
+                            />
+                            <button class="btn-reconcile-confirm" @click="confirmEditDailyYield(piggy)">
+                                Recalcular Taxa
+                            </button>
+                            <button class="btn-reconcile-cancel" @click="editingDailyYieldKey = null">
+                                ✕
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Tabela/Lista de Extrato Dia a Dia ("30/11 + R$ 2,57") -->
+                    <div class="dsc-days-list">
+                        <div
+                            v-for="dayItem in piggybankStore.getRecentDailyYieldTimeline(piggy, 12)"
+                            :key="dayItem.isoDate"
+                            class="dsc-day-row"
+                            :class="{ active: editingDailyYieldKey === `${piggy.id_piggybank}|${dayItem.dateLabel}` }"
+                            @click="startEditDailyYield(piggy, dayItem.dateLabel, dayItem.netYieldBrl)"
+                            title="Clique se o rendimento deste dia no app do banco estiver diferente"
+                        >
+                            <div class="dsc-day-left">
+                                <span class="dsc-date-badge">{{ dayItem.dateLabel }}</span>
+                                <span class="dsc-weekday">{{ dayItem.weekdayShort }}</span>
+                            </div>
+
+                            <div class="dsc-day-right">
+                                <small class="dsc-gross">Bruto +{{ formatCurrency(dayItem.grossYieldBrl) }}</small>
+                                <strong class="dsc-net">+ {{ formatCurrency(dayItem.netYieldBrl) }}</strong>
+                                <span class="dsc-edit-hint">Editar ✏️</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ABA 3: RENDA VARIÁVEL & CRIPTO -->
         <div v-if="activeTab === 'ativos'" class="tab-content">
             <VariableAssetsPanel />
         </div>  
@@ -1437,76 +1543,114 @@
         color: var(--primary-color);
     }
 
-    /* === ABA / EXTRATO DE RENDIMENTOS POR DIA ÚTIL (DD/MM +X,XX) === */
-    .daily-yield-timeline-box {
-        background: var(--bg-elevated);
-        border: 1px solid var(--border-color);
-        border-radius: 12px;
-        padding: 0.6rem 0.75rem;
-        display: flex;
-        flex-direction: column;
-        gap: 0.45rem;
+    /* === ABA DEDICADA: EXTRATO DE RENDIMENTOS POR DIA ÚTIL === */
+    .daily-statements-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+        gap: 1.25rem;
+        align-items: start;
     }
 
-    .dyt-header {
+    .daily-statement-card {
+        background: var(--bg-card);
+        border: 1px solid var(--border-color);
+        border-radius: 16px;
+        padding: 1.25rem 1.4rem;
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        box-shadow: var(--shadow-sm);
+    }
+
+    .dsc-header {
         display: flex;
         justify-content: space-between;
         align-items: center;
-        gap: 0.5rem;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+        padding-bottom: 0.85rem;
+        border-bottom: 1px solid var(--border-color);
     }
 
-    .dyt-header span {
-        font-size: 0.7rem;
-        font-weight: 700;
-        color: var(--text-secondary);
-        text-transform: uppercase;
-        letter-spacing: 0.03em;
-    }
-
-    .dyt-header small {
-        font-size: 0.65rem;
-        color: var(--text-muted);
-    }
-
-    .dyt-pills-grid {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 0.4rem;
-    }
-
-    .dyt-day-pill {
-        background: var(--bg-card);
-        border: 1px solid var(--border-color);
-        border-radius: 9px;
-        padding: 0.4rem 0.35rem;
+    .dsc-days-list {
         display: flex;
         flex-direction: column;
+        gap: 0.35rem;
+        max-height: 360px;
+        overflow-y: auto;
+        padding-right: 4px;
+    }
+
+    .dsc-day-row {
+        display: flex;
         align-items: center;
-        gap: 2px;
+        justify-content: space-between;
+        padding: 0.55rem 0.75rem;
+        border-radius: 10px;
+        background: var(--bg-elevated);
+        border: 1px solid transparent;
         cursor: pointer;
-        font-family: inherit;
         transition: all 0.15s ease;
     }
 
-    .dyt-day-pill:hover,
-    .dyt-day-pill.active {
+    .dsc-day-row:hover,
+    .dsc-day-row.active {
         border-color: #10B981;
-        background: rgba(16, 185, 129, 0.1);
-        transform: translateY(-1px);
+        background: rgba(16, 185, 129, 0.08);
     }
 
-    .dyt-date {
-        font-size: 0.66rem;
-        font-weight: 600;
-        color: var(--text-muted);
+    .dsc-day-left {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+    }
+
+    .dsc-date-badge {
+        background: var(--bg-card);
+        border: 1px solid var(--border-color);
+        color: var(--text-primary);
+        font-weight: 700;
+        font-size: 0.78rem;
+        padding: 3px 8px;
+        border-radius: 7px;
         font-feature-settings: "tnum";
     }
 
-    .dyt-val {
+    .dsc-weekday {
         font-size: 0.76rem;
+        color: var(--text-secondary);
+        font-weight: 500;
+    }
+
+    .dsc-day-right {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        font-feature-settings: "tnum";
+    }
+
+    .dsc-gross {
+        font-size: 0.7rem;
+        color: var(--text-muted);
+    }
+
+    .dsc-net {
+        font-size: 0.88rem;
         font-weight: 800;
         color: var(--success-text);
-        font-feature-settings: "tnum";
+    }
+
+    .dsc-edit-hint {
+        font-size: 0.68rem;
+        font-weight: 600;
+        color: var(--primary-color);
+        opacity: 0;
+        transition: opacity 0.15s ease;
+    }
+
+    .dsc-day-row:hover .dsc-edit-hint,
+    .dsc-day-row.active .dsc-edit-hint {
+        opacity: 1;
     }
 
     .piggy-title-area {

@@ -24,6 +24,15 @@ const emitVersionJson = () => ({
 
 export default defineConfig({
   plugins: [vue(), emitVersionJson()],
+  server: {
+    proxy: {
+      '/api/b3-quote': {
+        target: 'https://cotacao.b3.com.br',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/api\/b3-quote\//, '/mds/api/v1/InstrumentQuotation/')
+      }
+    }
+  },
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version || '2.0.0'),
     __BUILD_ID__: JSON.stringify(BUILD_ID)

@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/api/b3-quote/:ticker",
+      "destination": "https://cotacao.b3.com.br/mds/api/v1/InstrumentQuotation/:ticker"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

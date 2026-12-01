@@ -19,7 +19,9 @@ import {
     PhTrendDown,
     PhCoins,
     PhCurrencyCircleDollar,
-    PhChartPieSlice
+    PhChartPieSlice,
+    PhTrophy,
+    PhSparkle
 } from '@phosphor-icons/vue';
 
 const assetsStore = useAssetsStore();
@@ -34,6 +36,11 @@ const assetToDelete = ref<VariableAsset | null>(null);
 // Estado inline para lançar dividendo / rendimento de FII em 1 clique nos Proventos do mês
 const dividendAssetId = ref<string | null>(null);
 const dividendAmount = ref<number>(0);
+const expandedAssetId = ref<string | null>(null);
+
+const toggleAssetExpand = (id: string) => {
+    expandedAssetId.value = expandedAssetId.value === id ? null : id;
+};
 
 onMounted(async () => {
     await assetsStore.fetchAssets();
@@ -80,6 +87,20 @@ const getWeightPct = (a: VariableAsset) => {
     if (totalMarketValue.value <= 0) return 0;
     return Math.round((getPositionValue(a) / totalMarketValue.value) * 1000) / 10;
 };
+
+const totalEstimatedMonthlyDividends = computed(() =>
+    assetsStore.assets.reduce((acc, a) => acc + assetsStore.getEstimatedProventoBrl(a), 0)
+);
+
+const topAssetByValue = computed(() => {
+    if (assetsStore.assets.length === 0) return null;
+    return [...assetsStore.assets].sort((a, b) => getPositionValue(b) - getPositionValue(a))[0] || null;
+});
+
+const bestPerformerAsset = computed(() => {
+    if (assetsStore.assets.length === 0) return null;
+    return [...assetsStore.assets].sort((a, b) => getProfitPct(b) - getProfitPct(a))[0] || null;
+});
 
 // Dados para o gráfico Donut de alocação por classe
 const allocationByClass = computed(() => {
@@ -328,6 +349,44 @@ const formatQty = (qty: number, cls: AssetClass) => {
             </div>
         </section>
 
+        <!-- 1.5. INFORMAÇÕES INTERESSANTES / INSIGHTS DE RENDA VARIÁVEL & CRIPTO -->
+        <section v-if="assetsStore.assets.length > 0" class="var-insights-strip">
+            <div class="var-insight-tile" v-if="topAssetByValue">
+                <div class="vit-icon icon-indigo">
+                    <PhTrophy size="18" weight="fill" />
+                </div>
+                <div class="vit-body">
+                    <span class="vit-label">Maior Posição</span>
+                    <strong class="vit-value">{{ topAssetByValue.ticker }} ({{ getWeightPct(topAssetByValue) }}%)</strong>
+                    <small class="vit-sub">{{ formatCurrency(getPositionValue(topAssetByValue)) }} em {{ topAssetByValue.broker || 'Carteira' }}</small>
+                </div>
+            </div>
+
+            <div class="var-insight-tile" v-if="totalEstimatedMonthlyDividends > 0">
+                <div class="vit-icon icon-emerald">
+                    <PhSparkle size="18" weight="fill" />
+                </div>
+                <div class="vit-body">
+                    <span class="vit-label">Proventos Estimados</span>
+                    <strong class="vit-value text-success">+{{ formatCurrency(totalEstimatedMonthlyDividends) }}/mês</strong>
+                    <small class="vit-sub">Dividendos FII/Ações + Staking</small>
+                </div>
+            </div>
+
+            <div class="var-insight-tile" v-if="bestPerformerAsset">
+                <div class="vit-icon" :class="getProfitBrl(bestPerformerAsset) >= 0 ? 'icon-emerald' : 'icon-indigo'">
+                    <PhTrendUp size="18" weight="bold" />
+                </div>
+                <div class="vit-body">
+                    <span class="vit-label">Destaque de Performance</span>
+                    <strong class="vit-value">{{ bestPerformerAsset.ticker }}</strong>
+                    <small class="vit-sub" :class="getProfitBrl(bestPerformerAsset) >= 0 ? 'text-success' : 'text-danger'">
+                        {{ getProfitPct(bestPerformerAsset) >= 0 ? '+' : '' }}{{ getProfitPct(bestPerformerAsset).toFixed(2).replace('.', ',') }}% ({{ getProfitBrl(bestPerformerAsset) >= 0 ? '+' : '' }}{{ formatCurrency(getProfitBrl(bestPerformerAsset)) }})
+                    </small>
+                </div>
+            </div>
+        </section>
+
         <!-- 2. FILTROS POR CLASSE -->
         <div v-if="assetsStore.assets.length > 0" class="class-filter-bar">
             <button
@@ -348,7 +407,7 @@ const formatQty = (qty: number, cls: AssetClass) => {
             </button>
         </div>
 
-        <!-- 3. GRID DE ATIVOS -->
+        <!-- 3. GRID DE ATIVOS (RECOLHIDO POR PADRÃO, EXPANDE NO HOVER / TOQUE) -->
         <div v-if="assetsStore.isLoading" class="loading-box">
             Carregando ativos de renda variável e cripto...
         </div>
@@ -358,8 +417,11 @@ const formatQty = (qty: number, cls: AssetClass) => {
                 v-for="asset in filteredAssets"
                 :key="asset.id_asset"
                 class="asset-card"
+                :class="{ 'is-expanded': expandedAssetId === asset.id_asset || dividendAssetId === asset.id_asset }"
                 :style="{ borderTop: `3px solid ${CLASS_META[asset.asset_class]?.color || '#6366F1'}` }"
+                @click="toggleAssetExpand(asset.id_asset)"
             >
+                <!-- VISÃO COMPACTA SEMPRE VISÍVEL (Ticker + Nome + Corretora + Posição Atual + Rentabilidade %) -->
                 <div class="asset-header">
                     <div class="asset-id-block">
                         <div
@@ -380,12 +442,12 @@ const formatQty = (qty: number, cls: AssetClass) => {
                                     class="mini-broker-logo"
                                     :alt="asset.broker"
                                 />
-                                <span>{{ CLASS_META[asset.asset_class]?.label }} • {{ asset.broker || 'Custódia Própria' }}</span>
+                                <span>{{ formatQty(asset.quantity, asset.asset_class) }} {{ asset.asset_class === 'CRIPTO' ? 'un.' : 'cotas' }} • {{ asset.broker || 'Custódia' }}</span>
                             </div>
                         </div>
                     </div>
 
-                    <div class="asset-header-actions">
+                    <div class="asset-header-actions" @click.stop>
                         <button class="icon-btn edit-btn" @click="openEdit(asset)" title="Editar ativo">
                             <PhPencilSimple size="16" />
                         </button>
@@ -397,126 +459,111 @@ const formatQty = (qty: number, cls: AssetClass) => {
 
                 <!-- Valor da Posição & Rentabilidade -->
                 <div class="position-row">
-                    <div>
-                        <span class="pos-lbl">Posição Atual</span>
-                        <h3 class="pos-val">{{ formatCurrency(getPositionValue(asset)) }}</h3>
-                    </div>
+                    <h3 class="pos-val">{{ formatCurrency(getPositionValue(asset)) }}</h3>
                     <div class="pnl-col">
                         <span class="pnl-badge" :class="getProfitBrl(asset) >= 0 ? 'positive' : 'negative'">
                             {{ getProfitPct(asset) >= 0 ? '+' : '' }}{{ getProfitPct(asset).toFixed(2).replace('.', ',') }}%
                         </span>
-                        <small :class="getProfitBrl(asset) >= 0 ? 'text-success' : 'text-danger'">
-                            {{ getProfitBrl(asset) >= 0 ? '+' : '' }}{{ formatCurrency(getProfitBrl(asset)) }}
-                        </small>
                     </div>
                 </div>
 
-                <!-- Barra de Peso na Carteira -->
-                <div class="weight-bar-wrap">
-                    <div class="weight-labels">
-                        <span>Peso na Carteira Variável</span>
-                        <strong>{{ getWeightPct(asset) }}%</strong>
-                    </div>
-                    <div class="progress-bar">
-                        <div
-                            class="progress-fill"
-                            :style="{
-                                width: Math.min(100, getWeightPct(asset)) + '%',
-                                backgroundColor: CLASS_META[asset.asset_class]?.color || '#6366F1'
-                            }"
-                        ></div>
-                    </div>
-                </div>
-
-                <!-- Quadro Técnico: Quantidade | Preço Médio | Cotação Atual -->
-                <div class="asset-metrics-box">
-                    <div class="am-col">
-                        <span>Qtd</span>
-                        <strong>{{ formatQty(asset.quantity, asset.asset_class) }}</strong>
-                    </div>
-                    <div class="am-col">
-                        <span>Preço Médio</span>
-                        <strong>{{ formatCurrency(asset.average_price) }}</strong>
-                    </div>
-                    <div class="am-col align-right">
-                        <span>Cotação Atual</span>
-                        <strong>{{ formatCurrency(asset.current_price) }}</strong>
-                    </div>
-                </div>
-
-                <!-- Lançamento Automático / Rápido de Dividendos (B3) ou Staking (Cripto) -->
-                <div v-if="dividendAssetId === asset.id_asset" class="dividend-inline-box">
-                    <label>
-                        {{
-                            asset.asset_class === 'FII'
-                                ? 'Rendimento FII recebido (R$):'
-                                : (asset.asset_class === 'CRIPTO' ? 'Staking / Earn mensal (R$):' : 'Dividendo / JCP líquido recebido (R$):')
-                        }}
-                    </label>
-                    <div class="div-input-row">
-                        <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            v-model.number="dividendAmount"
-                            placeholder="Ex: 14.50"
-                            @keyup.enter="confirmDividend(asset)"
-                        />
-                        <button class="btn-div-save" @click="confirmDividend(asset)">Lançar</button>
-                        <button class="btn-div-cancel" @click="dividendAssetId = null">✕</button>
-                    </div>
-                </div>
-                <div v-else class="asset-footer-stack">
-                    <!-- Banner de Provento Calculado Automaticamente (B3 Dividendos ou Cripto Staking APY) -->
-                    <div v-if="assetsStore.getEstimatedProventoBrl(asset) > 0" class="auto-provento-banner">
-                        <div class="ap-text">
-                            <span v-if="asset.asset_class === 'CRIPTO'">
-                                Staking ({{ asset.staking_apy }}% APY): <strong>~{{ formatCurrency(assetsStore.getEstimatedProventoBrl(asset)) }}/mês</strong>
-                            </span>
-                            <span v-else>
-                                Último provento ({{ formatCurrency(Number(asset.last_dividend_per_share || 0)) }}/cota):
-                                <strong>{{ formatCurrency(assetsStore.getEstimatedProventoBrl(asset)) }}</strong>
-                            </span>
+                <!-- GAVETA EXPANSÍVEL (OCULTA POR PADRÃO — ABRE AO PASSAR O MOUSE OU CLICAR) -->
+                <div class="asset-expand-drawer" @click.stop>
+                    <div class="asset-expand-inner">
+                        <!-- Quadro Técnico: Quantidade | Preço Médio | Cotação Atual -->
+                        <div class="asset-metrics-box">
+                            <div class="am-col">
+                                <span>Qtd</span>
+                                <strong>{{ formatQty(asset.quantity, asset.asset_class) }}</strong>
+                            </div>
+                            <div class="am-col">
+                                <span>Preço Médio</span>
+                                <strong>{{ formatCurrency(asset.average_price) }}</strong>
+                            </div>
+                            <div class="am-col align-right">
+                                <span>Cotação Hoje</span>
+                                <strong>{{ formatCurrency(asset.current_price) }}</strong>
+                            </div>
                         </div>
-                        <div class="ap-btns">
-                            <button
-                                type="button"
-                                class="btn-ap-launch"
-                                @click="quickLaunchEstimatedDividend(asset)"
-                                title="Lança este valor calculado direto em Registros -> Entradas (Proventos)"
-                            >
-                                + Lançar
-                            </button>
-                            <button
-                                type="button"
-                                class="btn-ap-edit"
-                                @click="openDividendInput(asset)"
-                                title="Ajustar valor antes de lançar (ex: descontar IR de JCP)"
-                            >
-                                Ajustar
-                            </button>
-                        </div>
-                    </div>
 
-                    <div v-else class="asset-footer-actions">
-                        <button
-                            v-if="asset.asset_class !== 'CRIPTO'"
-                            type="button"
-                            class="btn-dividend"
-                            @click="openDividendInput(asset)"
-                        >
-                            <PhCurrencyCircleDollar size="15" weight="bold" />
-                            Lançar Dividendo / Provento
-                        </button>
-                        <button
-                            v-else
-                            type="button"
-                            class="btn-dividend"
-                            @click="openEdit(asset)"
-                        >
-                            <PhCoins size="15" weight="bold" />
-                            Configurar Staking (APY) / Editar
-                        </button>
+                        <!-- Resultado em R$ + Peso na Carteira -->
+                        <div class="weight-labels">
+                            <span>Resultado: <strong :class="getProfitBrl(asset) >= 0 ? 'text-success' : 'text-danger'">{{ getProfitBrl(asset) >= 0 ? '+' : '' }}{{ formatCurrency(getProfitBrl(asset)) }}</strong></span>
+                            <span>Peso: <strong>{{ getWeightPct(asset) }}%</strong></span>
+                        </div>
+
+                        <!-- Lançamento Automático / Rápido de Dividendos (B3) ou Staking (Cripto) -->
+                        <div v-if="dividendAssetId === asset.id_asset" class="dividend-inline-box">
+                            <label>
+                                {{
+                                    asset.asset_class === 'FII'
+                                        ? 'Rendimento FII recebido (R$):'
+                                        : (asset.asset_class === 'CRIPTO' ? 'Staking / Earn mensal (R$):' : 'Dividendo / JCP líquido recebido (R$):')
+                                }}
+                            </label>
+                            <div class="div-input-row">
+                                <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    v-model.number="dividendAmount"
+                                    placeholder="Ex: 14.50"
+                                    @keyup.enter="confirmDividend(asset)"
+                                />
+                                <button class="btn-div-save" @click="confirmDividend(asset)">Lançar</button>
+                                <button class="btn-div-cancel" @click="dividendAssetId = null">✕</button>
+                            </div>
+                        </div>
+                        <div v-else class="asset-footer-stack">
+                            <div v-if="assetsStore.getEstimatedProventoBrl(asset) > 0" class="auto-provento-banner">
+                                <div class="ap-text">
+                                    <span v-if="asset.asset_class === 'CRIPTO'">
+                                        Staking ({{ asset.staking_apy }}% APY): <strong>~{{ formatCurrency(assetsStore.getEstimatedProventoBrl(asset)) }}/mês</strong>
+                                    </span>
+                                    <span v-else>
+                                        Provento estimado: <strong>+{{ formatCurrency(assetsStore.getEstimatedProventoBrl(asset)) }}/mês</strong>
+                                    </span>
+                                </div>
+                                <div class="ap-btns">
+                                    <button
+                                        type="button"
+                                        class="btn-ap-launch"
+                                        @click="quickLaunchEstimatedDividend(asset)"
+                                        title="Lança este valor calculado direto em Registros -> Entradas (Proventos)"
+                                    >
+                                        + Lançar
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="btn-ap-edit"
+                                        @click="openDividendInput(asset)"
+                                    >
+                                        Ajustar
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div v-else class="asset-footer-actions">
+                                <button
+                                    v-if="asset.asset_class !== 'CRIPTO'"
+                                    type="button"
+                                    class="btn-dividend"
+                                    @click="openDividendInput(asset)"
+                                >
+                                    <PhCurrencyCircleDollar size="15" weight="bold" />
+                                    Lançar Dividendo / Provento
+                                </button>
+                                <button
+                                    v-else
+                                    type="button"
+                                    class="btn-dividend"
+                                    @click="openEdit(asset)"
+                                >
+                                    <PhCoins size="15" weight="bold" />
+                                    Configurar Staking (APY) / Editar
+                                </button>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -524,10 +571,9 @@ const formatQty = (qty: number, cls: AssetClass) => {
             <!-- Card Fantasma "+ Novo Ativo" -->
             <button type="button" class="add-asset-ghost" @click="openCreate">
                 <div class="ghost-circle">
-                    <PhPlus size="22" weight="bold" />
+                    <PhPlus size="20" weight="bold" />
                 </div>
                 <strong>Adicionar Ação, FII, ETF ou Cripto</strong>
-                <span>Acompanhe preço médio, lucro/prejuízo, cotação ao vivo e lance dividendos direto nos Proventos</span>
             </button>
         </div>
 
@@ -818,28 +864,136 @@ const formatQty = (qty: number, cls: AssetClass) => {
     color: white;
 }
 
+.var-insights-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 1rem;
+}
+
+.var-insight-tile {
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 14px;
+    padding: 0.95rem 1.15rem;
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    box-shadow: var(--shadow-sm);
+}
+
+.vit-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.icon-emerald {
+    background: var(--success-bg);
+    color: var(--success-text);
+}
+
+.icon-indigo {
+    background: var(--primary-subtle);
+    color: var(--primary-color);
+}
+
+.vit-body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.vit-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.vit-value {
+    font-size: 0.98rem;
+    font-weight: 800;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-feature-settings: "tnum";
+}
+
+.vit-sub {
+    font-size: 0.73rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-feature-settings: "tnum";
+}
+
 .assets-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
-    gap: 1.2rem;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
+    gap: 1rem;
+    align-items: start;
 }
 
 .asset-card {
     background: var(--bg-card);
     border: 1px solid var(--border-color);
     border-radius: 16px;
-    padding: 1.3rem 1.4rem;
+    padding: 1.15rem 1.35rem;
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
-    gap: 1rem;
+    gap: 0.65rem;
+    cursor: pointer;
     box-shadow: var(--shadow-sm);
-    transition: transform 0.18s ease, box-shadow 0.18s ease;
+    transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.asset-card:hover {
+.asset-card:hover,
+.asset-card.is-expanded {
     transform: translateY(-2px);
     box-shadow: var(--shadow-md);
+    border-color: rgba(99, 102, 241, 0.35);
+}
+
+.asset-card .asset-header-actions {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease;
+}
+
+.asset-card:hover .asset-header-actions,
+.asset-card.is-expanded .asset-header-actions {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.asset-expand-drawer {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, margin-top 0.2s ease;
+    margin-top: -0.25rem;
+}
+
+.asset-card:hover .asset-expand-drawer,
+.asset-card.is-expanded .asset-expand-drawer {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    margin-top: 0.25rem;
+}
+
+.asset-expand-inner {
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
 }
 
 .asset-header {
@@ -1147,17 +1301,15 @@ const formatQty = (qty: number, cls: AssetClass) => {
     background: transparent;
     border: 1.5px dashed var(--border-color);
     border-radius: 16px;
-    padding: 2rem 1.5rem;
+    padding: 1.25rem;
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
-    text-align: center;
-    gap: 0.5rem;
+    gap: 0.75rem;
     cursor: pointer;
     color: var(--text-secondary);
     font-family: inherit;
-    min-height: 230px;
+    min-height: 112px;
     transition: all 0.18s ease;
 }
 

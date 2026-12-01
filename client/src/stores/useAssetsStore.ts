@@ -152,50 +152,77 @@ export const useAssetsStore = defineStore('variableAssets', () => {
             }
         }
 
-        // 2. Consulta direta na API Pública Oficial de Cotações da B3 (CORS liberado: Access-Control-Allow-Origin: *)
-        try {
-            const b3Res = await fetch(`https://cotacao.b3.com.br/mds/api/v1/InstrumentQuotation/${encodeURIComponent(cleanTicker)}`);
-            if (b3Res.ok) {
-                const b3Data = await b3Res.json();
+        // 2. Consulta universal para QUALQUER ativo da B3 (Ações, FIIs, ETFs, BDRs):
+        // Tenta via Proxy Server-Side da Vercel (/api/b3-quote/TICKER - imune a bloqueio de navegador/Brave Shield),
+        // depois direto na B3 Oficial, e fallback público CORS para Yahoo Finance (.SA).
+        const b3Endpoints = [
+            `/api/b3-quote/${encodeURIComponent(cleanTicker)}`,
+            `https://cotacao.b3.com.br/mds/api/v1/InstrumentQuotation/${encodeURIComponent(cleanTicker)}`,
+            `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://cotacao.b3.com.br/mds/api/v1/InstrumentQuotation/${cleanTicker}`)}`
+        ];
+
+        const inferB3Class = (rawDesc: string): AssetClass => {
+            if (rawDesc.toUpperCase().startsWith('FII ') || (cleanTicker.endsWith('11') && !['BOVA11', 'IVVB11', 'SMAL11', 'HASH11', 'WRLD11', 'GOLD11'].includes(cleanTicker))) {
+                return 'FII';
+            }
+            if (['BOVA11', 'IVVB11', 'SMAL11', 'HASH11', 'WRLD11', 'GOLD11'].includes(cleanTicker)) {
+                return 'ETF';
+            }
+            if (/34$|35$|39$/.test(cleanTicker)) {
+                return 'BDR';
+            }
+            return assetClass;
+        };
+
+        for (const url of b3Endpoints) {
+            try {
+                const b3Res = await fetch(url, { cache: 'no-store' });
+                if (!b3Res.ok) continue;
+                const text = await b3Res.text();
+                if (!text.trim().startsWith('{')) continue;
+                const b3Data = JSON.parse(text);
                 const scty = b3Data?.Trad?.[0]?.scty;
                 const qtn = scty?.SctyQtn;
                 const rawPrice = Number(qtn?.curPrc ?? qtn?.avrgPric ?? qtn?.opngPric ?? 0);
                 if (!Number.isNaN(rawPrice) && rawPrice > 0) {
-                    const rawDesc = String(scty?.desc || '').trim();
-                    let inferredClass: AssetClass = assetClass;
-                    if (rawDesc.toUpperCase().startsWith('FII ') || (cleanTicker.endsWith('11') && !['BOVA11', 'IVVB11', 'SMAL11', 'HASH11', 'WRLD11', 'GOLD11'].includes(cleanTicker))) {
-                        inferredClass = 'FII';
-                    } else if (['BOVA11', 'IVVB11', 'SMAL11', 'HASH11', 'WRLD11', 'GOLD11'].includes(cleanTicker)) {
-                        inferredClass = 'ETF';
-                    } else if (/34$|35$|39$/.test(cleanTicker)) {
-                        inferredClass = 'BDR';
-                    }
-
-                    // Provento mensal de referência conhecido para os principais FIIs
-                    const knownFiiDividends: Record<string, number> = {
-                        MXRF11: 0.10,
-                        HGLG11: 1.10,
-                        XPML11: 0.92,
-                        KNRI11: 1.00,
-                        KNCR11: 1.05,
-                        VISC11: 0.85,
-                        BTLG11: 0.78,
-                        BCFF11: 0.07,
-                        GARE11: 0.09
-                    };
-
+                    const rawDesc = String(scty?.desc || '').replace(/\s+/g, ' ').trim();
                     return {
                         price: rawPrice,
                         name: rawDesc || null,
-                        detectedClass: inferredClass,
-                        last_dividend_per_share: knownFiiDividends[cleanTicker] ?? null,
+                        detectedClass: inferB3Class(rawDesc),
+                        last_dividend_per_share: null,
                         last_dividend_date: null,
                         source: 'b3-official'
                     };
                 }
+            } catch {
+                // Tenta a próxima rota da cadeia
+            }
+        }
+
+        // 3. Fallback extra via Yahoo Finance B3 (.SA) para ativos sem negócio aberto no dia na B3
+        try {
+            const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(cleanTicker)}.SA?interval=1d&range=5d`;
+            const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(yahooUrl)}`;
+            const yRes = await fetch(proxyUrl, { cache: 'no-store' });
+            if (yRes.ok) {
+                const yData = await yRes.json();
+                const meta = yData?.chart?.result?.[0]?.meta;
+                const price = Number(meta?.regularMarketPrice ?? meta?.previousClose ?? 0);
+                if (!Number.isNaN(price) && price > 0) {
+                    const desc = String(meta?.longName || meta?.shortName || '').trim();
+                    return {
+                        price: Math.round(price * 100) / 100,
+                        name: desc || null,
+                        detectedClass: inferB3Class(desc),
+                        last_dividend_per_share: null,
+                        last_dividend_date: null,
+                        source: 'yahoo-b3'
+                    };
+                }
             }
         } catch {
-            // ignora erro de rede
+            // ignora
         }
 
         return null;
