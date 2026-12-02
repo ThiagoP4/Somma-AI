@@ -92,8 +92,8 @@
                 monthDayProgressPct.value = Math.round((now.getDate() / daysInSelMonth) * 1000) / 10;
             }
 
-            // Busca entradas dos últimos 3 meses + mês atual em 1 única consulta (para ter referência de salário no início do mês!)
-            const startIncomeWindow = new Date(selY, selM - 3, 1).toISOString().split('T')[0];
+            // Busca entradas dos últimos 6 meses + mês atual em 1 única consulta (mediana de 6 meses evita distorção por 13º ou bônus!)
+            const startIncomeWindow = new Date(selY, selM - 6, 1).toISOString().split('T')[0];
             const endOfMonth = new Date(selY, selM + 1, 0).toISOString().split('T')[0];
 
             const { data: allInc } = await supabase
@@ -140,6 +140,12 @@
                 return Number.isNaN(d.getTime()) ? null : `${d.getFullYear()}-${d.getMonth()}`;
             };
 
+            const prevIncomeKeys: string[] = [];
+            for (let offset = -6; offset <= -1; offset++) {
+                const d = new Date(selY, selM + offset, 1);
+                prevIncomeKeys.push(`${d.getFullYear()}-${d.getMonth()}`);
+            }
+
             const prevIncomeMap: Record<string, number> = {};
             const currentMonthKey = `${selY}-${selM}`;
             let curMonthInc = 0;
@@ -149,16 +155,24 @@
                 if (!key) continue;
                 if (key === currentMonthKey) {
                     curMonthInc += val;
-                } else if (prevKeys.includes(key)) {
+                } else if (prevIncomeKeys.includes(key)) {
                     prevIncomeMap[key] = (prevIncomeMap[key] || 0) + val;
                 }
             }
             monthlyIncomes.value = curMonthInc;
             lastMonthIncome.value = prevIncomeMap[lastMonthKey] || 0;
-            const activePrevIncMonths = prevKeys.filter(k => (prevIncomeMap[k] || 0) > 0);
-            avgMonthlyIncomeLast3m.value = activePrevIncMonths.length > 0
-                ? activePrevIncMonths.reduce((acc, k) => acc + (prevIncomeMap[k] || 0), 0) / activePrevIncMonths.length
-                : 0;
+            const prevIncomeValues = prevIncomeKeys
+                .map(k => prevIncomeMap[k] || 0)
+                .filter(v => v > 0)
+                .sort((a, b) => a - b);
+            if (prevIncomeValues.length > 0) {
+                const mid = Math.floor(prevIncomeValues.length / 2);
+                avgMonthlyIncomeLast3m.value = prevIncomeValues.length % 2 === 1
+                    ? prevIncomeValues[mid]!
+                    : (prevIncomeValues[mid - 1]! + prevIncomeValues[mid]!) / 2;
+            } else {
+                avgMonthlyIncomeLast3m.value = 0;
+            }
 
             const prevTotalMap: Record<string, number> = {};
             const prevDiscretionaryMap: Record<string, number> = {};
