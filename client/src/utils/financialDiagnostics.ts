@@ -28,8 +28,11 @@ export interface AnonymizedFinancialProfile {
     note: string;
     weight1_immediateCashAndCurrentMonth: {
         monthlyIncomesBrl: number;
+        expectedMonthlyIncomeBrl: number;
+        salaryLikelyPendingThisMonth: boolean;
         monthlyExpensesBrl: number;
         freeMonthlyCashFlowBrl: number;
+        expectedFreeCashFlowThisMonthBrl: number;
         spendableNowFreeBrl: number;
         monthlyDirectExpensesBrl: number;
         monthlyCreditCardInvoiceBrl: number;
@@ -45,6 +48,12 @@ export interface AnonymizedFinancialProfile {
         creditCardToIncomePct: number;
         subscriptionsShareOfIncomePct: number;
         healthStatus: 'excelente' | 'saudavel' | 'atencao' | 'critico';
+        lastMonthSummary: {
+            monthLabel: string;
+            incomesBrl: number;
+            expensesBrl: number;
+            freeCashFlowBrl: number;
+        } | null;
     };
     weight2_trendAndNext3MonthsForecast: {
         forecastEngine: 'postgres-statistical-ml' | 'local-3m-fallback';
@@ -103,6 +112,10 @@ export interface PostgresStatisticalMlStats {
 
 export interface LocalDiagnosticInput {
     monthlyIncomes: number;
+    lastMonthIncome?: number;
+    lastMonthExpenses?: number;
+    lastMonthLabel?: string;
+    avgMonthlyIncomeLast3m?: number;
     monthlyExpenses: number;
     monthlyDirectExpenses: number;
     monthlyCreditCardInvoice: number;
@@ -127,18 +140,27 @@ export function buildZeroKnowledgeDiagnostics(input: LocalDiagnosticInput): {
     localInsights: string[];
 } {
     const inc = Math.max(0, Number(input.monthlyIncomes) || 0);
+    const lastInc = Math.max(0, Number(input.lastMonthIncome) || 0);
+    const lastExp = Math.max(0, Number(input.lastMonthExpenses) || 0);
+    const avgInc3m = Math.max(0, Number(input.avgMonthlyIncomeLast3m) || 0);
     const exp = Math.max(0, Number(input.monthlyExpenses) || 0);
     const directExp = Math.max(0, Number(input.monthlyDirectExpenses) || 0);
     const cardExp = Math.max(0, Number(input.monthlyCreditCardInvoice) || 0);
     const subs = Math.max(0, Number(input.monthlySubscriptions) || 0);
     const monthProgressPct = Math.max(1, Math.min(100, round1(input.monthDayProgressPct || 50)));
 
-    const expenseCommitmentPct = inc > 0 ? round1((exp / inc) * 100) : (exp > 0 ? 100 : 0);
-    const savingsRatePct = inc > 0 ? round1(((inc - exp) / inc) * 100) : 0;
+    // No início do mês (ex.: dias 1 a 10, antes do 5º dia útil), o salário ainda pode não ter sido lançado.
+    // Usamos a renda típica (média 3m ou mês passado) como referência para não distorcer projeções futuras.
+    const typicalIncome = avgInc3m > 0 ? avgInc3m : lastInc;
+    const salaryLikelyPendingThisMonth = monthProgressPct <= 35 && typicalIncome > 0 && inc < typicalIncome * 0.5;
+    const refInc = salaryLikelyPendingThisMonth ? typicalIncome : (inc > 0 ? inc : typicalIncome);
+
+    const expenseCommitmentPct = refInc > 0 ? round1((exp / refInc) * 100) : (exp > 0 ? 100 : 0);
+    const savingsRatePct = refInc > 0 ? round1(((refInc - exp) / refInc) * 100) : 0;
     const directExpensesSharePct = exp > 0 ? round1((directExp / exp) * 100) : 0;
     const creditCardInvoiceSharePct = exp > 0 ? round1((cardExp / exp) * 100) : 0;
-    const creditCardToIncomePct = inc > 0 ? round1((cardExp / inc) * 100) : 0;
-    const subscriptionsShareOfIncomePct = inc > 0 ? round1((subs / inc) * 100) : 0;
+    const creditCardToIncomePct = refInc > 0 ? round1((cardExp / refInc) * 100) : 0;
+    const subscriptionsShareOfIncomePct = refInc > 0 ? round1((subs / refInc) * 100) : 0;
 
     let healthStatus: 'excelente' | 'saudavel' | 'atencao' | 'critico' = 'saudavel';
     if (savingsRatePct >= 30) healthStatus = 'excelente';
@@ -243,7 +265,7 @@ export function buildZeroKnowledgeDiagnostics(input: LocalDiagnosticInput): {
     // Peso 1: Saldo disponível para gastar agora (Entradas + caixinhas que compõem saldo - Despesas)
     const spendableNowFree = inc + composingBalanceTotal - exp;
     const spendableNowCoversMonthExpenses = spendableNowFree >= 0;
-    const spendableNowFreeRatioOfIncomePct = inc > 0 ? round1((spendableNowFree / inc) * 100) : null;
+    const spendableNowFreeRatioOfIncomePct = refInc > 0 ? round1((spendableNowFree / refInc) * 100) : null;
 
     // Peso 2: Tendência de consumo (prioriza motor estatístico do PostgreSQL: Mediana + Regressão Linear regr_slope + Z-Score)
     const pgMl = input.postgresMlStats || null;
@@ -258,7 +280,7 @@ export function buildZeroKnowledgeDiagnostics(input: LocalDiagnosticInput): {
         : Math.max(0, Number(input.last3MonthsAvgDiscretionarySpend) || 0);
 
     const linearSlopeBrl = pgMl ? Number(pgMl.linearSlopeBrlPerMonth || 0) : 0;
-    const linearTrendSlopePctOfIncomePerMonth = inc > 0 ? round1((linearSlopeBrl / inc) * 100) : 0;
+    const linearTrendSlopePctOfIncomePerMonth = refInc > 0 ? round1((linearSlopeBrl / refInc) * 100) : 0;
     let linearTrendDirection: 'subindo' | 'estavel' | 'caindo' = 'estavel';
     if (linearTrendSlopePctOfIncomePerMonth >= 3) linearTrendDirection = 'subindo';
     else if (linearTrendSlopePctOfIncomePerMonth <= -3) linearTrendDirection = 'caindo';
@@ -269,7 +291,7 @@ export function buildZeroKnowledgeDiagnostics(input: LocalDiagnosticInput): {
     const rawProjectedMonthSpend = monthProgressPct >= 20
         ? Math.max(exp, exp / (monthProgressPct / 100))
         : (baselineTotalSpend > 0 ? Math.max(exp, baselineTotalSpend) : exp);
-    const currentMonthProjectedCommitmentPct = inc > 0 ? round1((rawProjectedMonthSpend / inc) * 100) : expenseCommitmentPct;
+    const currentMonthProjectedCommitmentPct = refInc > 0 ? round1((rawProjectedMonthSpend / refInc) * 100) : expenseCommitmentPct;
 
     const vsLast3MonthsAvgSpendPct = baselineTotalSpend > 0
         ? round1(((rawProjectedMonthSpend - baselineTotalSpend) / baselineTotalSpend) * 100)
@@ -279,21 +301,21 @@ export function buildZeroKnowledgeDiagnostics(input: LocalDiagnosticInput): {
     if (expenseCommitmentPct > monthProgressPct + 12) spendingPaceStatus = 'acelerado';
     else if (expenseCommitmentPct < monthProgressPct - 15) spendingPaceStatus = 'abaixo_do_ritmo';
 
-    const typicalMonthlyDiscretionaryPctOfIncome = inc > 0 ? round1((baselineDiscretionarySpend / inc) * 100) : 0;
+    const typicalMonthlyDiscretionaryPctOfIncome = refInc > 0 ? round1((baselineDiscretionarySpend / refInc) * 100) : 0;
 
     const next3MonthsForecast: MonthlyForecastPoint[] = (input.next3MonthsCommitted || []).map((m, idx) => {
         const committed = Math.max(0, Number(m.committedInstallments) || 0) + subs;
         // Aplica mediana de consumo avulso + ajuste suave da inclinação da regressão linear (regr_slope)
         const slopeAdj = Math.max(-baselineDiscretionarySpend * 0.3, Math.min(baselineDiscretionarySpend * 0.4, linearSlopeBrl * (idx + 1) * 0.35));
         const projectedTotal = committed + Math.max(0, baselineDiscretionarySpend + slopeAdj);
-        const committedPctOfIncome = inc > 0 ? round1((committed / inc) * 100) : 0;
-        const projectedTotalSpendPctOfIncome = inc > 0 ? round1((projectedTotal / inc) * 100) : 0;
-        const projectedSavingsPct = inc > 0 ? round1(((inc - projectedTotal) / inc) * 100) : 0;
+        const committedPctOfIncome = refInc > 0 ? round1((committed / refInc) * 100) : 0;
+        const projectedTotalSpendPctOfIncome = refInc > 0 ? round1((projectedTotal / refInc) * 100) : 0;
+        const projectedSavingsPct = refInc > 0 ? round1(((refInc - projectedTotal) / refInc) * 100) : 0;
         return {
             monthLabel: m.monthLabel,
             committedAmountBrl: round2(committed),
             projectedTotalSpendBrl: round2(projectedTotal),
-            projectedSavingsBrl: round2(inc - projectedTotal),
+            projectedSavingsBrl: round2(refInc - projectedTotal),
             committedPctOfIncome,
             projectedTotalSpendPctOfIncome,
             projectedSavingsPct
@@ -306,18 +328,30 @@ export function buildZeroKnowledgeDiagnostics(input: LocalDiagnosticInput): {
         ? round1(dailyLiquidTotal / monthlyCostBase)
         : null;
 
+    const lastMonthSummary = (lastInc > 0 || lastExp > 0)
+        ? {
+            monthLabel: input.lastMonthLabel || 'Mês anterior',
+            incomesBrl: round2(lastInc),
+            expensesBrl: round2(lastExp),
+            freeCashFlowBrl: round2(lastInc - lastExp)
+        }
+        : null;
+
     const anonymizedProfile: AnonymizedFinancialProfile = {
         privacyMode: 'anonymized-financial-values-no-pii',
         note: 'Sem dados pessoais identificáveis (sem CPF, e-mail, telefone ou credenciais). Valores em R$ e proporções financeiras reais incluídos para consultoria precisa.',
         weight1_immediateCashAndCurrentMonth: {
             monthlyIncomesBrl: round2(inc),
+            expectedMonthlyIncomeBrl: round2(refInc),
+            salaryLikelyPendingThisMonth,
             monthlyExpensesBrl: round2(exp),
             freeMonthlyCashFlowBrl: round2(inc - exp),
+            expectedFreeCashFlowThisMonthBrl: round2(refInc - exp),
             spendableNowFreeBrl: round2(spendableNowFree),
             monthlyDirectExpensesBrl: round2(directExp),
             monthlyCreditCardInvoiceBrl: round2(cardExp),
             monthlySubscriptionsBrl: round2(subs),
-            remainingBudgetAfterProjectionBrl: round2(inc - rawProjectedMonthSpend),
+            remainingBudgetAfterProjectionBrl: round2(refInc - rawProjectedMonthSpend),
             monthProgressPct,
             expenseCommitmentPct,
             savingsRatePct,
@@ -327,7 +361,8 @@ export function buildZeroKnowledgeDiagnostics(input: LocalDiagnosticInput): {
             creditCardInvoiceSharePct,
             creditCardToIncomePct,
             subscriptionsShareOfIncomePct,
-            healthStatus
+            healthStatus,
+            lastMonthSummary
         },
         weight2_trendAndNext3MonthsForecast: {
             forecastEngine,

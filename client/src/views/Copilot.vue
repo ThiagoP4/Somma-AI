@@ -52,6 +52,10 @@
 
     // Contexto Financeiro Real para alimentar o Motor Zero-Knowledge (calculado localmente)
     const monthlyIncomes = ref(0);
+    const lastMonthIncome = ref(0);
+    const lastMonthExpenses = ref(0);
+    const lastMonthLabel = ref('');
+    const avgMonthlyIncomeLast3m = ref(0);
     const monthlyExpenses = ref(0);
     const monthlyDirectExpenses = ref(0);
     const monthlyCreditCardInvoice = ref(0);
@@ -59,6 +63,14 @@
     const last3MonthsAvgTotalSpend = ref(0);
     const last3MonthsAvgDiscretionarySpend = ref(0);
     const next3MonthsCommitted = ref<FutureMonthCommittedInput[]>([]);
+    const creditCardCycles = ref<Array<{
+        cardName: string;
+        closingDay: number;
+        dueDay: number;
+        daysUntilClosing: number;
+        openCyclePeriod: string;
+        openCycleInvoiceBrl: number;
+    }>>([]);
     const monthDayProgressPct = ref(50);
     const postgresMlStats = ref<PostgresStatisticalMlStats | null>(null);
 
@@ -68,10 +80,8 @@
         try {
             const selY = selectedYear.value;
             const selM = selectedMonth.value;
-            const startOfMonth = new Date(selY, selM, 1).toISOString().split('T')[0];
-            const endOfMonth = new Date(selY, selM + 1, 0).toISOString().split('T')[0];
 
-            // Progresso do mês (ex: dia 22/30 = 73.3%; se for mês passado = 100%, se futuro = 5%)
+            // Progresso do mês (ex: dia 01/31 = 3.2%; se for mês passado = 100%, se futuro = 5%)
             const now = new Date();
             const daysInSelMonth = new Date(selY, selM + 1, 0).getDate();
             if (selY < now.getFullYear() || (selY === now.getFullYear() && selM < now.getMonth())) {
@@ -82,14 +92,16 @@
                 monthDayProgressPct.value = Math.round((now.getDate() / daysInSelMonth) * 1000) / 10;
             }
 
-            const { data: inc } = await supabase
+            // Busca entradas dos últimos 3 meses + mês atual em 1 única consulta (para ter referência de salário no início do mês!)
+            const startIncomeWindow = new Date(selY, selM - 3, 1).toISOString().split('T')[0];
+            const endOfMonth = new Date(selY, selM + 1, 0).toISOString().split('T')[0];
+
+            const { data: allInc } = await supabase
                 .from('fin_income')
-                .select('value')
-                .gte('date', startOfMonth)
+                .select('value, date')
+                .gte('date', startIncomeWindow)
                 .lte('date', endOfMonth)
                 .eq('user_id', profileStore.userId);
-
-            monthlyIncomes.value = (inc || []).reduce((acc: number, c: any) => acc + Number(c.value), 0);
 
             // Busca uma janela de 7 meses (3 anteriores + atual + 3 futuros) em 1 única consulta
             const startWindow = new Date(selY, selM - 3, 1).toISOString().split('T')[0];
@@ -111,6 +123,43 @@
                 const d = new Date(selY, selM + offset, 1);
                 prevKeys.push(`${d.getFullYear()}-${d.getMonth()}`);
             }
+            const lastMonthDate = new Date(selY, selM - 1, 1);
+            const lastMonthKey = `${lastMonthDate.getFullYear()}-${lastMonthDate.getMonth()}`;
+            lastMonthLabel.value = `${PT_MONTH_SHORT[lastMonthDate.getMonth()]}/${String(lastMonthDate.getFullYear()).slice(-2)}`;
+
+            const parseYearMonthKey = (rawDate?: string | null): string | null => {
+                if (!rawDate) return null;
+                const iso = String(rawDate).split('T')[0] || '';
+                const parts = iso.split('-');
+                if (parts.length === 3) {
+                    const y = Number(parts[0]);
+                    const m = Number(parts[1]) - 1;
+                    if (!Number.isNaN(y) && !Number.isNaN(m)) return `${y}-${m}`;
+                }
+                const d = new Date(rawDate);
+                return Number.isNaN(d.getTime()) ? null : `${d.getFullYear()}-${d.getMonth()}`;
+            };
+
+            const prevIncomeMap: Record<string, number> = {};
+            const currentMonthKey = `${selY}-${selM}`;
+            let curMonthInc = 0;
+            for (const row of (allInc || []) as any[]) {
+                const val = Number(row.value || 0);
+                const key = parseYearMonthKey(row.date);
+                if (!key) continue;
+                if (key === currentMonthKey) {
+                    curMonthInc += val;
+                } else if (prevKeys.includes(key)) {
+                    prevIncomeMap[key] = (prevIncomeMap[key] || 0) + val;
+                }
+            }
+            monthlyIncomes.value = curMonthInc;
+            lastMonthIncome.value = prevIncomeMap[lastMonthKey] || 0;
+            const activePrevIncMonths = prevKeys.filter(k => (prevIncomeMap[k] || 0) > 0);
+            avgMonthlyIncomeLast3m.value = activePrevIncMonths.length > 0
+                ? activePrevIncMonths.reduce((acc, k) => acc + (prevIncomeMap[k] || 0), 0) / activePrevIncMonths.length
+                : 0;
+
             const prevTotalMap: Record<string, number> = {};
             const prevDiscretionaryMap: Record<string, number> = {};
 
@@ -122,14 +171,10 @@
                 futureMonths.push({ key, label, total: 0 });
             }
 
-            const currentMonthKey = `${selY}-${selM}`;
-
             for (const item of (allExp || []) as any[]) {
                 const val = Number(item.value || 0);
-                if (!item.dueDate) continue;
-                const d = new Date(item.dueDate);
-                if (Number.isNaN(d.getTime())) continue;
-                const key = `${d.getFullYear()}-${d.getMonth()}`;
+                const key = parseYearMonthKey(item.dueDate);
+                if (!key) continue;
 
                 if (key === currentMonthKey) {
                     const pmt = item?.fin_purchase?.usr_payment;
@@ -163,6 +208,7 @@
             monthlyCreditCardInvoice.value = creditCardTotal;
             monthlyExpenses.value = directTotal + creditCardTotal;
             categoryTotals.value = catMap;
+            lastMonthExpenses.value = prevTotalMap[lastMonthKey] || 0;
 
             const activePrevMonths = prevKeys.filter(k => (prevTotalMap[k] || 0) > 0);
             const denom = activePrevMonths.length || 1;
@@ -177,6 +223,42 @@
                 monthLabel: f.label,
                 committedInstallments: Math.round(f.total * 100) / 100
             }));
+
+            // Calcula o ciclo real de fatura de cada cartão de crédito (fechamento -> vencimento)
+            const todayLocal = new Date();
+            const fmtDayMonth = (dt: Date) =>
+                `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`;
+
+            creditCardCycles.value = profileStore.creditCards.map((card: any) => {
+                const closingDay = Number(card.closing_day) || 1;
+                const dueDay = Number(card.due_day) || Math.min(28, closingDay + 7);
+
+                // Se hoje já passou do dia de fechamento, a fatura aberta fecha no mês seguinte
+                const targetMonthOffset = todayLocal.getDate() > closingDay ? 1 : 0;
+                const closeDate = new Date(todayLocal.getFullYear(), todayLocal.getMonth() + targetMonthOffset, closingDay, 23, 59, 59);
+                const startCycle = new Date(closeDate.getFullYear(), closeDate.getMonth() - 1, closingDay + 1, 0, 0, 0);
+                const daysUntilClosing = Math.max(0, Math.ceil((closeDate.getTime() - todayLocal.getTime()) / (1000 * 60 * 60 * 24)));
+
+                const openCycleSum = ((allExp || []) as any[])
+                    .filter(item => Number(item?.fin_purchase?.payment_id) === Number(card.id_payment))
+                    .filter(item => {
+                        const iso = String(item.dueDate || '').split('T')[0] || '';
+                        const p = iso.split('-');
+                        if (p.length !== 3) return false;
+                        const dt = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]), 12, 0, 0);
+                        return dt >= startCycle && dt <= closeDate;
+                    })
+                    .reduce((acc, item) => acc + Number(item.value || 0), 0);
+
+                return {
+                    cardName: card.nickname || 'Cartão',
+                    closingDay,
+                    dueDay,
+                    daysUntilClosing,
+                    openCyclePeriod: `${fmtDayMonth(startCycle)} a ${fmtDayMonth(closeDate)}`,
+                    openCycleInvoiceBrl: Math.round(openCycleSum * 100) / 100
+                };
+            });
 
             // Lê assinaturas ativas via useFinanceStore (opt_subscription)
             await financeStore.fetchSubscriptions();
@@ -253,6 +335,10 @@
     const localDiagnostics = computed(() =>
         buildZeroKnowledgeDiagnostics({
             monthlyIncomes: monthlyIncomes.value,
+            lastMonthIncome: lastMonthIncome.value,
+            lastMonthExpenses: lastMonthExpenses.value,
+            lastMonthLabel: lastMonthLabel.value,
+            avgMonthlyIncomeLast3m: avgMonthlyIncomeLast3m.value,
             monthlyExpenses: monthlyExpenses.value,
             monthlyDirectExpenses: monthlyDirectExpenses.value,
             monthlyCreditCardInvoice: monthlyCreditCardInvoice.value,
@@ -280,6 +366,7 @@
 
         return {
             ...localDiagnostics.value.anonymizedProfile,
+            creditCardCycles: creditCardCycles.value,
             ...(mentionedPurchaseImpact ? { mentionedPurchaseImpact } : {})
         };
     };
@@ -517,11 +604,11 @@
             });
 
         } catch (error) {
-            console.warn('Webhook n8n indisponível, usando motor matemático local do Copilot:', error);
+            console.warn('Webhook n8n indisponível:', error);
             messages.value.push({
                 id: Date.now(),
                 role: 'ai',
-                content: generateLocalCopilotAnswer(text)
+                content: '⚠️ **Somma Copilot offline no momento.** Não consegui alcançar o servidor de IA — verifique se sua conexão está ativa e tente novamente em instantes.'
             });
         } finally {
             isTyping.value = false;
