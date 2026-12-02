@@ -262,8 +262,8 @@ export function buildZeroKnowledgeDiagnostics(input: LocalDiagnosticInput): {
     const estimatedMonthlyPassiveYieldBrl = round2(fixedIncomeTotal * 0.0085 * effectiveCdiMult);
     const activeGoalsAvgProgressPct = goalProgressCount > 0 ? round1(goalProgressSum / goalProgressCount) : null;
 
-    // Peso 1: Saldo disponível para gastar agora (Entradas + caixinhas que compõem saldo - Despesas)
-    const spendableNowFree = inc + composingBalanceTotal - exp;
+    // Peso 1: Saldo disponível esperado no mês (usa renda de referência no início do mês antes do 5º dia útil para não gerar falso "caixa negativo")
+    const spendableNowFree = refInc + composingBalanceTotal - exp;
     const spendableNowCoversMonthExpenses = spendableNowFree >= 0;
     const spendableNowFreeRatioOfIncomePct = refInc > 0 ? round1((spendableNowFree / refInc) * 100) : null;
 
