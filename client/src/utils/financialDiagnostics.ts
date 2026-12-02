@@ -345,7 +345,7 @@ export function buildZeroKnowledgeDiagnostics(input: LocalDiagnosticInput): {
             expectedMonthlyIncomeBrl: round2(refInc),
             salaryLikelyPendingThisMonth,
             monthlyExpensesBrl: round2(exp),
-            freeMonthlyCashFlowBrl: round2(inc - exp),
+            freeMonthlyCashFlowBrl: salaryLikelyPendingThisMonth ? round2(refInc - exp) : round2(inc - exp),
             expectedFreeCashFlowThisMonthBrl: round2(refInc - exp),
             spendableNowFreeBrl: round2(spendableNowFree),
             monthlyDirectExpensesBrl: round2(directExp),
