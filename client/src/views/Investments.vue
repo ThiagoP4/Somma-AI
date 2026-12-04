@@ -802,7 +802,14 @@
                                         <!-- Modo Leitura Limpo -->
                                         <template v-else>
                                             <div class="dyc-tile-date">
-                                                <strong>{{ dayItem.dateLabel }}</strong>
+                                                <strong>
+                                                    {{ dayItem.dateLabel }}
+                                                    <i
+                                                        v-if="dayItem.isRecorded"
+                                                        class="recorded-dot"
+                                                        :title="dayItem.source === 'reconciled' ? 'Valor real conciliado (fin_yield)' : 'Valor confirmado no histórico (fin_yield)'"
+                                                    ></i>
+                                                </strong>
                                                 <span>{{ dayItem.weekdayShort }}</span>
                                             </div>
                                             <strong class="dyc-val text-success">+{{ formatCurrency(dayItem.netYieldBrl) }}</strong>
@@ -1766,9 +1773,21 @@
     }
 
     .dyc-tile-date strong {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
         font-size: 0.82rem;
         font-weight: 700;
         color: var(--text-primary);
+    }
+
+    .recorded-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #10B981;
+        display: inline-block;
+        box-shadow: 0 0 6px rgba(16, 185, 129, 0.7);
     }
 
     .dyc-tile-date span {

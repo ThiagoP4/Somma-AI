@@ -12,6 +12,22 @@ export interface DailyYieldEntry {
     weekdayShort: string; // Seg, Ter, Qua, Qui, Sex
     netYieldBrl: number;
     grossYieldBrl: number;
+    isRecorded?: boolean;
+    source?: 'estimated' | 'reconciled';
+}
+
+export interface YieldHistoryRow {
+    id: string;
+    piggybank_id: string;
+    reference_date: string;
+    previous_balance: number;
+    new_balance: number;
+    gross_yield: number;
+    net_yield: number;
+    effective_tax_rate: number | null;
+    cdi_rate_pct: number | null;
+    source: 'estimated' | 'reconciled';
+    created_at: string;
 }
 
 export interface PiggybankMeta {
@@ -46,6 +62,7 @@ export interface Piggybank extends PiggybankMeta {
 
 export const usePiggybankStore = defineStore('piggybank', () => {
     const piggybanks = ref<Piggybank[]>([]);
+    const yieldHistoryByPiggy = ref<Record<string, YieldHistoryRow[]>>({});
     const isLoading = ref(false);
     const lastAutoYieldGain = ref(0);
     const marketRates = ref<BcbMarketRates>({
@@ -458,7 +475,20 @@ export const usePiggybankStore = defineStore('piggybank', () => {
             guard++;
         }
 
-        // Ordena do mais recente para o mais antigo (ou vice-versa)
+        // Mapa de rendimentos reais já gravados no ledger fin_yield por data (YYYY-MM-DD)
+        const recordedByDate = new Map<string, { net: number; gross: number; source: 'estimated' | 'reconciled' }>();
+        const piggyHistory = yieldHistoryByPiggy.value[piggy.id_piggybank] || [];
+        for (const row of piggyHistory) {
+            const key = String(row.reference_date || '').slice(0, 10);
+            if (!key) continue;
+            const prev = recordedByDate.get(key) || { net: 0, gross: 0, source: row.source };
+            prev.net = Math.round((prev.net + Number(row.net_yield || 0)) * 100) / 100;
+            prev.gross = Math.round((prev.gross + Number(row.gross_yield || 0)) * 100) / 100;
+            if (row.source === 'reconciled') prev.source = 'reconciled';
+            recordedByDate.set(key, prev);
+        }
+
+        // Ordena do mais recente para o mais antigo (priorizando valor real gravado em fin_yield quando existir)
         let runningBalance = amt;
         const entries: DailyYieldEntry[] = [];
 
@@ -467,16 +497,22 @@ export const usePiggybankStore = defineStore('piggybank', () => {
             const dateLabel = `${pad(dt.getDate())}/${pad(dt.getMonth() + 1)}`;
             const weekdayShort = weekdayNames[dt.getDay()] || '';
 
+            const recorded = recordedByDate.get(isoDate);
             const baseBeforeDay = runningBalance / (1 + dailyNetRate);
-            const netYieldBrl = Math.max(0.01, Math.round((runningBalance - baseBeforeDay) * 100) / 100);
-            const grossYieldBrl = Math.max(netYieldBrl, Math.round(baseBeforeDay * dailyGrossRate * 100) / 100);
+            const fallbackNet = Math.max(0.01, Math.round((runningBalance - baseBeforeDay) * 100) / 100);
+            const fallbackGross = Math.max(fallbackNet, Math.round(baseBeforeDay * dailyGrossRate * 100) / 100);
+
+            const netYieldBrl = recorded && recorded.net > 0 ? recorded.net : fallbackNet;
+            const grossYieldBrl = recorded && recorded.gross > 0 ? recorded.gross : fallbackGross;
 
             entries.push({
                 isoDate,
                 dateLabel,
                 weekdayShort,
                 netYieldBrl,
-                grossYieldBrl
+                grossYieldBrl,
+                isRecorded: Boolean(recorded && recorded.net > 0),
+                source: recorded?.source
             });
 
             runningBalance = Math.max(0, runningBalance - netYieldBrl);
@@ -555,6 +591,9 @@ export const usePiggybankStore = defineStore('piggybank', () => {
             const total = Math.round(
                 monthRows.reduce((acc: number, row: any) => acc + Number(row.net_yield || 0), 0) * 100
             ) / 100;
+
+            // Atualiza o cache local do histórico para refletir imediatamente na aba Investimentos
+            await fetchRecentYieldHistory();
 
             return { recorded: true, monthNetTotalFromLedger: total };
         } catch (err) {
@@ -1022,6 +1061,31 @@ export const usePiggybankStore = defineStore('piggybank', () => {
 
     const profileStore = useProfileStore();
 
+    const fetchRecentYieldHistory = async () => {
+        try {
+            if (!profileStore.userId) return;
+            const { data, error } = await supabase
+                .from('fin_yield')
+                .select('*')
+                .eq('user_id', profileStore.userId)
+                .order('reference_date', { ascending: false })
+                .limit(180);
+
+            if (error || !data) return;
+
+            const grouped: Record<string, YieldHistoryRow[]> = {};
+            for (const row of data as YieldHistoryRow[]) {
+                const pid = row.piggybank_id;
+                if (!pid) continue;
+                if (!grouped[pid]) grouped[pid] = [];
+                grouped[pid]!.push(row);
+            }
+            yieldHistoryByPiggy.value = grouped;
+        } catch {
+            // Silencioso caso a tabela ainda não exista
+        }
+    };
+
     const fetchPiggybanks = async () => {
         isLoading.value = true;
         try {
@@ -1047,6 +1111,7 @@ export const usePiggybankStore = defineStore('piggybank', () => {
                 return true;
             });
             piggybanks.value = enrichWithMeta(onlyPiggybanks);
+            await fetchRecentYieldHistory();
 
         } catch (error) {
             console.error('[PiggybankStore] Error fetching piggybanks:', error);
@@ -1231,7 +1296,9 @@ export const usePiggybankStore = defineStore('piggybank', () => {
 
     return {
         piggybanks,
+        yieldHistoryByPiggy,
         isLoading,
+        fetchRecentYieldHistory,
         marketRates,
         lastAutoYieldGain,
         fetchBcbMarketRates,
