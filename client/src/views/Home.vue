@@ -97,7 +97,7 @@
             pct: sharePct,
             barWidth: sharePct,
             status: 'neutral' as const,
-            label: sharePct > 0 ? `${sharePct}% das saídas` : 'Sem gastos no mês'
+            label: sharePct > 0 ? `${sharePct}% das saídas` : ''
         };
     };
 
@@ -437,7 +437,7 @@
                             <p class="cc-name">{{ card.nickname || 'Meu Cartão' }}</p>
                             <div class="cc-invoice-row">
                                 <strong class="cc-invoice-val">{{ formatCurrency(getCardMonthTotal(card)) }}</strong>
-                                <span class="cc-limit-pill">{{ getCardUsageInfo(card).label }}</span>
+                                <span v-if="getCardUsageInfo(card).label" class="cc-limit-pill">{{ getCardUsageInfo(card).label }}</span>
                             </div>
                             <div class="cc-usage-track">
                                 <div

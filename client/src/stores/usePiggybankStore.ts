@@ -1253,22 +1253,12 @@ export const usePiggybankStore = defineStore('piggybank', () => {
                 throw new Error('Cofrinho não encontrado');
             }
 
-            if (type === 'deposit') {
-                const { data: incomes } = await supabase
-                    .from('fin_income')
-                    .select('value')
-                    .eq('user_id', profileStore.userId);
-                
-                const totalIncomes = (incomes || []).reduce((acc: number, curr: any) => acc + Number(curr.value), 0);
-                const totalPrincipalSaved = piggybanks.value.reduce(
-                    (acc: number, curr: Piggybank) => acc + Math.max(0, Number(curr.current_amount) - Number(curr.total_yield_earned || 0)),
-                    0
-                );
-                const maxAvailable = totalIncomes - totalPrincipalSaved;
+            if (!amount || Number(amount) <= 0) {
+                throw new Error('Informe um valor maior que zero.');
+            }
 
-                if (amount > maxAvailable) {
-                    throw new Error(`Saldo insuficiente! O valor máximo que você pode depositar das suas entradas é R$ ${maxAvailable.toFixed(2).replace('.', ',')}.`);
-                }
+            if (type === 'withdraw' && Number(amount) > Number(piggybank.current_amount || 0)) {
+                throw new Error('Saldo insuficiente nesta caixinha para resgatar este valor.');
             }
 
             const { error: txError } = await supabase

@@ -380,9 +380,9 @@
             emit('saved');
             emit('close');
         } catch (error: any) {
-            console.error('Erro ao adicionar compra:', error);
+            console.error('Erro ao salvar transação:', error);
             const message = error?.message || JSON.stringify(error);
-            showAlert(`Ocorreu um erro ao adicionar a compra. ${message}`, 'error');
+            showAlert(`Ocorreu um erro ao salvar a ${isIncome.value ? 'entrada' : 'compra'}. ${message}`, 'error');
         } finally {
             loading.value = false; // <--- DESTRAVA O BOTÃO
         }
