@@ -23,6 +23,23 @@ export interface CategoryAnomalyRatio {
     aboveHistoricalMedianPct: number;
 }
 
+export interface SubscriptionItemDiagnostic {
+    planName: string;
+    monthlyPriceBrl: number;
+    billingDay: number;
+    cardNickname: string | null;
+    statusThisMonth: 'ja_cobrada' | 'a_vencer';
+}
+
+export interface SubscriptionsSummary {
+    activeCount: number;
+    monthlyTotalBrl: number;
+    alreadyBilledThisMonthBrl: number;
+    upcomingThisMonthBrl: number;
+    upcomingPctOfIncome: number;
+    items: SubscriptionItemDiagnostic[];
+}
+
 export interface AnonymizedFinancialProfile {
     privacyMode: 'anonymized-financial-values-no-pii';
     note: string;
@@ -37,10 +54,12 @@ export interface AnonymizedFinancialProfile {
         monthlyDirectExpensesBrl: number;
         monthlyCreditCardInvoiceBrl: number;
         monthlySubscriptionsBrl: number;
+        upcomingSubscriptionsThisMonthBrl: number;
         remainingBudgetAfterProjectionBrl: number;
         monthProgressPct: number;
         expenseCommitmentPct: number;
         savingsRatePct: number;
+        projectedSavingsRatePct: number;
         spendableNowCoversMonthExpenses: boolean;
         spendableNowFreeRatioOfIncomePct: number | null;
         directExpensesSharePct: number;
@@ -55,6 +74,7 @@ export interface AnonymizedFinancialProfile {
             freeCashFlowBrl: number;
         } | null;
     };
+    subscriptionsSummary: SubscriptionsSummary;
     weight2_trendAndNext3MonthsForecast: {
         forecastEngine: 'postgres-statistical-ml' | 'local-3m-fallback';
         currentMonthProjectedSpendBrl: number;
@@ -120,6 +140,15 @@ export interface LocalDiagnosticInput {
     monthlyDirectExpenses: number;
     monthlyCreditCardInvoice: number;
     monthlySubscriptions: number;
+    subscriptions?: Array<{
+        plan_name: string;
+        monthly_price: number;
+        cycle?: 'monthly' | 'yearly';
+        billing_day?: number;
+        card_nickname?: string;
+        active?: boolean;
+    }>;
+    currentDayOfMonth?: number;
     categoryTotals: Record<string, number>;
     last3MonthsAvgTotalSpend: number;
     last3MonthsAvgDiscretionarySpend: number;
@@ -148,6 +177,39 @@ export function buildZeroKnowledgeDiagnostics(input: LocalDiagnosticInput): {
     const cardExp = Math.max(0, Number(input.monthlyCreditCardInvoice) || 0);
     const subs = Math.max(0, Number(input.monthlySubscriptions) || 0);
     const monthProgressPct = Math.max(1, Math.min(100, round1(input.monthDayProgressPct || 50)));
+    const currentDay = typeof input.currentDayOfMonth === 'number'
+        ? input.currentDayOfMonth
+        : (monthProgressPct >= 100 ? 31 : monthProgressPct <= 5 ? 0 : new Date().getDate());
+
+    // Resumo detalhado das assinaturas ativas: separa o que já caiu este mês do que ainda vai vencer
+    const activeSubs = (input.subscriptions || []).filter(s => s.active !== false);
+    const subItems: SubscriptionItemDiagnostic[] = activeSubs.map(s => {
+        const monthlyPrice = s.cycle === 'yearly'
+            ? round2((Number(s.monthly_price) || 0) / 12)
+            : round2(Number(s.monthly_price) || 0);
+        const billingDay = Math.max(1, Math.min(31, Number(s.billing_day) || 1));
+        const statusThisMonth: 'ja_cobrada' | 'a_vencer' =
+            monthProgressPct >= 100
+                ? 'ja_cobrada'
+                : currentDay >= billingDay
+                    ? 'ja_cobrada'
+                    : 'a_vencer';
+        return {
+            planName: s.plan_name || 'Assinatura',
+            monthlyPriceBrl: monthlyPrice,
+            billingDay,
+            cardNickname: s.card_nickname || null,
+            statusThisMonth
+        };
+    }).sort((a, b) => a.billingDay - b.billingDay);
+
+    const alreadyBilledSubs = round2(
+        subItems.filter(s => s.statusThisMonth === 'ja_cobrada').reduce((acc, s) => acc + s.monthlyPriceBrl, 0)
+    );
+    const upcomingSubs = subItems.length > 0
+        ? round2(subItems.filter(s => s.statusThisMonth === 'a_vencer').reduce((acc, s) => acc + s.monthlyPriceBrl, 0))
+        : (monthProgressPct >= 100 ? 0 : round2(subs));
+    const totalSubsEffective = subItems.length > 0 ? round2(alreadyBilledSubs + upcomingSubs) : round2(subs);
 
     // No início do mês (ex.: dias 1 a 10, antes do 5º dia útil), o salário ainda pode não ter sido lançado.
     // Usamos a renda típica (média 3m ou mês passado) como referência para não distorcer projeções futuras.
@@ -288,10 +350,14 @@ export function buildZeroKnowledgeDiagnostics(input: LocalDiagnosticInput): {
     const categoryAnomalies: CategoryAnomalyRatio[] = pgMl?.categoryAnomalies || [];
 
     // Projeção de fechamento do mês atual:
+    // Garante que nunca fique abaixo do já gasto + assinaturas que ainda vão vencer neste mês.
+    const committedFloorThisMonth = exp + upcomingSubs;
     const rawProjectedMonthSpend = monthProgressPct >= 20
-        ? Math.max(exp, exp / (monthProgressPct / 100))
-        : (baselineTotalSpend > 0 ? Math.max(exp, baselineTotalSpend) : exp);
+        ? Math.max(committedFloorThisMonth, exp / (monthProgressPct / 100))
+        : (baselineTotalSpend > 0 ? Math.max(committedFloorThisMonth, baselineTotalSpend) : committedFloorThisMonth);
     const currentMonthProjectedCommitmentPct = refInc > 0 ? round1((rawProjectedMonthSpend / refInc) * 100) : expenseCommitmentPct;
+    const projectedSavingsRatePct = refInc > 0 ? round1(((refInc - rawProjectedMonthSpend) / refInc) * 100) : 0;
+    const upcomingSubsPctOfIncome = refInc > 0 ? round1((upcomingSubs / refInc) * 100) : 0;
 
     const vsLast3MonthsAvgSpendPct = baselineTotalSpend > 0
         ? round1(((rawProjectedMonthSpend - baselineTotalSpend) / baselineTotalSpend) * 100)
@@ -350,11 +416,13 @@ export function buildZeroKnowledgeDiagnostics(input: LocalDiagnosticInput): {
             spendableNowFreeBrl: round2(spendableNowFree),
             monthlyDirectExpensesBrl: round2(directExp),
             monthlyCreditCardInvoiceBrl: round2(cardExp),
-            monthlySubscriptionsBrl: round2(subs),
+            monthlySubscriptionsBrl: totalSubsEffective,
+            upcomingSubscriptionsThisMonthBrl: upcomingSubs,
             remainingBudgetAfterProjectionBrl: round2(refInc - rawProjectedMonthSpend),
             monthProgressPct,
             expenseCommitmentPct,
             savingsRatePct,
+            projectedSavingsRatePct,
             spendableNowCoversMonthExpenses,
             spendableNowFreeRatioOfIncomePct,
             directExpensesSharePct,
@@ -363,6 +431,14 @@ export function buildZeroKnowledgeDiagnostics(input: LocalDiagnosticInput): {
             subscriptionsShareOfIncomePct,
             healthStatus,
             lastMonthSummary
+        },
+        subscriptionsSummary: {
+            activeCount: subItems.length,
+            monthlyTotalBrl: totalSubsEffective,
+            alreadyBilledThisMonthBrl: alreadyBilledSubs,
+            upcomingThisMonthBrl: upcomingSubs,
+            upcomingPctOfIncome: upcomingSubsPctOfIncome,
+            items: subItems
         },
         weight2_trendAndNext3MonthsForecast: {
             forecastEngine,
@@ -459,6 +535,9 @@ export interface MentionedPurchaseImpact {
     detectedAmountBrl: number;
     detectedItemsCount: number;
     detectedInstallments: number;
+    fitsInProjectedMonthBudget: boolean;
+    projectedRemainingAfterPurchaseBrl: number;
+    shareOfProjectedRemainingBudgetPct: number | null;
     fitsInMonthlyFreeCashFlow: boolean;
     fitsInSpendableNow: boolean;
     shareOfMonthlyFreeCashFlowPct: number | null;
@@ -488,6 +567,7 @@ export function extractMentionedPurchaseImpact(
     context: {
         monthlyIncomes: number;
         freeMonthlyCashFlow: number;
+        remainingBudgetAfterProjection?: number;
         spendableNowFree: number;
         isolatedReserves: number | null;
     }
@@ -536,6 +616,9 @@ export function extractMentionedPurchaseImpact(
 
     const monthlyHit = totalAmount / installments;
     const freeFlow = Number(context.freeMonthlyCashFlow || 0);
+    const projectedRemaining = typeof context.remainingBudgetAfterProjection === 'number'
+        ? context.remainingBudgetAfterProjection
+        : freeFlow;
     const spendable = Number(context.spendableNowFree || 0);
     const income = Number(context.monthlyIncomes || 0);
     const isolated = context.isolatedReserves;
@@ -544,6 +627,9 @@ export function extractMentionedPurchaseImpact(
         detectedAmountBrl: totalAmount,
         detectedItemsCount: Math.max(1, itemsCount),
         detectedInstallments: installments,
+        fitsInProjectedMonthBudget: projectedRemaining >= monthlyHit,
+        projectedRemainingAfterPurchaseBrl: round2(projectedRemaining - monthlyHit),
+        shareOfProjectedRemainingBudgetPct: projectedRemaining > 0 ? round1((monthlyHit / projectedRemaining) * 100) : null,
         fitsInMonthlyFreeCashFlow: freeFlow >= monthlyHit,
         fitsInSpendableNow: spendable >= monthlyHit,
         shareOfMonthlyFreeCashFlowPct: freeFlow > 0 ? round1((monthlyHit / freeFlow) * 100) : null,

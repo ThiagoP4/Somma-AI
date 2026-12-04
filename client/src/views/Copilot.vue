@@ -357,6 +357,17 @@
             monthlyDirectExpenses: monthlyDirectExpenses.value,
             monthlyCreditCardInvoice: monthlyCreditCardInvoice.value,
             monthlySubscriptions: monthlySubscriptions.value,
+            subscriptions: financeStore.subscriptions,
+            currentDayOfMonth: (() => {
+                const now = new Date();
+                if (selectedYear.value < now.getFullYear() || (selectedYear.value === now.getFullYear() && selectedMonth.value < now.getMonth())) {
+                    return 31;
+                }
+                if (selectedYear.value > now.getFullYear() || (selectedYear.value === now.getFullYear() && selectedMonth.value > now.getMonth())) {
+                    return 0;
+                }
+                return now.getDate();
+            })(),
             categoryTotals: categoryTotals.value,
             last3MonthsAvgTotalSpend: last3MonthsAvgTotalSpend.value,
             last3MonthsAvgDiscretionarySpend: last3MonthsAvgDiscretionarySpend.value,
@@ -371,9 +382,11 @@
     );
 
     const buildFinancialSnapshotPayload = (userMessageText = '') => {
+        const w1 = localDiagnostics.value.anonymizedProfile.weight1_immediateCashAndCurrentMonth;
         const mentionedPurchaseImpact = extractMentionedPurchaseImpact(userMessageText, {
             monthlyIncomes: monthlyIncomes.value,
             freeMonthlyCashFlow: freeMonthlyCashFlow.value,
+            remainingBudgetAfterProjection: w1.remainingBudgetAfterProjectionBrl,
             spendableNowFree: spendableNowFree.value,
             isolatedReserves: isolatedLiquidReserves.value
         });
@@ -454,6 +467,7 @@
         const impact = extractMentionedPurchaseImpact(userText, {
             monthlyIncomes: monthlyIncomes.value,
             freeMonthlyCashFlow: freeMonthlyCashFlow.value,
+            remainingBudgetAfterProjection: w1.remainingBudgetAfterProjectionBrl,
             spendableNowFree: spendableNowFree.value,
             isolatedReserves: isolatedLiquidReserves.value
         });
@@ -466,8 +480,8 @@
         if (impact) {
             lines.push(
                 `**📌 Impacto da compra mencionada (${formatBrl(impact.detectedAmountBrl)} em ${impact.detectedInstallments}x):**`,
-                `- **Na sobra livre do mês (${formatBrl(w1.freeMonthlyCashFlowBrl)}):** ${impact.shareOfMonthlyFreeCashFlowPct ?? 'N/A'}% (${impact.fitsInMonthlyFreeCashFlow ? 'cabe na sobra mensal ✅' : 'ultrapassa sua sobra mensal ⚠️'})`,
-                `- **No saldo disponível agora (${formatBrl(w1.spendableNowFreeBrl)}):** ${impact.shareOfSpendableNowPct ?? 'N/A'}% (${impact.fitsInSpendableNow ? 'cabe no saldo disponível ✅' : 'aperta seu saldo disponível ⚠️'})`
+                `- **Na sobra projetada do mês (${formatBrl(w1.remainingBudgetAfterProjectionBrl)}):** ${impact.shareOfProjectedRemainingBudgetPct ?? 'N/A'}% → sobraria ${formatBrl(impact.projectedRemainingAfterPurchaseBrl)} (${impact.fitsInProjectedMonthBudget ? 'cabe na projeção mensal ✅' : 'ultrapassa sua folga projetada ⚠️'})`,
+                `- **Assinaturas ainda a vencer no mês:** ${formatBrl(w1.upcomingSubscriptionsThisMonthBrl)}`
             );
         }
 
@@ -597,19 +611,32 @@
                 })
             });
 
-            if (!response.ok) throw new Error('Falha ao comunicar com N8N');
-            
             const textResponse = await response.text();
-            if (!textResponse) throw new Error('N8N devolveu uma resposta vazia.');
-
-            let data;
-            try {
-                data = JSON.parse(textResponse);
-            } catch {
-                data = { output: textResponse };
+            let data: any = null;
+            if (textResponse) {
+                try {
+                    data = JSON.parse(textResponse);
+                } catch {
+                    data = { output: textResponse };
+                }
             }
 
-            const aiResponse = data.output || (typeof data === 'string' ? data : JSON.stringify(data, null, 2));
+            if (!response.ok) {
+                const serverMsg = data?.output || data?.message;
+                if (serverMsg) {
+                    messages.value.push({
+                        id: Date.now(),
+                        role: 'ai',
+                        content: `⚠️ **Serviço de IA temporariamente indisponível.** ${serverMsg}`
+                    });
+                    return;
+                }
+                throw new Error(`HTTP ${response.status} ao comunicar com N8N`);
+            }
+
+            if (!textResponse) throw new Error('N8N devolveu uma resposta vazia.');
+
+            const aiResponse = data?.output || (typeof data === 'string' ? data : JSON.stringify(data, null, 2));
             
             messages.value.push({
                 id: Date.now(),
