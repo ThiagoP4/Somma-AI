@@ -3,7 +3,9 @@
     import { supabase } from '../services/supabase';
     import { PhCheck, PhPlus, PhPencilSimple } from '@phosphor-icons/vue';
     import FormLayout from '../layouts/FormLayout.vue';
+    import CustomSelect from './ui/CustomSelect.vue';
     import { useAlertStore } from '../stores/useAlertStore';
+    import { getCategoryBudget, setCategoryBudget } from '../utils/categoryBudgets';
 
     const { showAlert } = useAlertStore();
 
@@ -13,6 +15,7 @@
     const category = ref('');
     const categoryType = ref('despesa');
     const selectedColor = ref('#B91C1C');
+    const monthlyBudget = ref<number>(0);
     const colorInputRef = ref<HTMLInputElement | null>(null);
     const openColorPicker = () => {
         colorInputRef.value?.click();
@@ -40,6 +43,7 @@
             category.value = props.categoryData.description;
             categoryType.value = props.categoryData.type || 'despesa';
             selectedColor.value = props.categoryData.color;
+            monthlyBudget.value = getCategoryBudget(props.categoryData.idCategory);
         }
     });
 
@@ -70,16 +74,25 @@
                     })
                     .eq('idCategory', props.categoryData.idCategory);
                     if (error) throw error;
+                    setCategoryBudget(
+                        props.categoryData.idCategory,
+                        categoryType.value === 'despesa' ? Number(monthlyBudget.value) || 0 : 0
+                    );
                 } else {
-                    const { error } = await supabase
+                    const { data: inserted, error } = await supabase
                     .from('fin_category')
                     .insert({
                         description: category.value,
                         color: selectedColor.value,
                         type: categoryType.value,
                         user_id: user.id
-                    });
+                    })
+                    .select('idCategory')
+                    .single();
                     if (error) throw error;
+                    if (inserted?.idCategory && categoryType.value === 'despesa' && Number(monthlyBudget.value) > 0) {
+                        setCategoryBudget(inserted.idCategory, Number(monthlyBudget.value));
+                    }
                 }
                 emit('saved');
                 emit('close');
@@ -106,12 +119,25 @@
 
                 <div class="form-group">
                     <label>Tipo da Categoria <span class="required">*</span></label>
-                    <div class="select-wrapper">
-                        <select v-model="categoryType" class="input-field">
-                            <option value="despesa">Despesa</option>
-                            <option value="receita">Entrada</option>
-                        </select>
-                    </div>
+                    <CustomSelect
+                        v-model="categoryType"
+                        :options="[
+                            { value: 'despesa', label: 'Despesa' },
+                            { value: 'receita', label: 'Entrada' }
+                        ]"
+                    />
+                </div>
+
+                <div class="form-group" v-if="categoryType === 'despesa'">
+                    <label>Teto de Gasto Mensal (R$) <small style="font-weight: 400; color: var(--text-muted);">(Opcional — 0 = sem limite)</small></label>
+                    <input
+                        type="number"
+                        min="0"
+                        step="10"
+                        v-model.number="monthlyBudget"
+                        class="input-field"
+                        placeholder="Ex: 800,00"
+                    />
                 </div>
 
                 <div class="form-group">

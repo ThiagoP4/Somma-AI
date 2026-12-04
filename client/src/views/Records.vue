@@ -1,14 +1,16 @@
 <script setup lang="ts">
     import { ref, onMounted, computed, watch } from 'vue';
     import { supabase } from '../services/supabase';
-    import { PhFunnel, PhMicrosoftExcelLogo, PhCreditCard, PhMagnifyingGlass, PhX } from '@phosphor-icons/vue';
+    import { PhFunnel, PhMicrosoftExcelLogo, PhCreditCard, PhMagnifyingGlass, PhX, PhUploadSimple } from '@phosphor-icons/vue';
     import * as XLSX from 'xlsx';
     import ListLayout from '../layouts/ListLayout.vue';
     import NewTransaction from '../components/NewTransaction.vue';
     import NewCategory from '../components/NewCategory.vue';
+    import ImportStatementModal from '../components/ImportStatementModal.vue';
     import FloatingTabs from '../components/FloatingTabs.vue';
     import TransactionList from '../components/TransactionsList.vue';
     import CategoryGrid from '../components/CategoryGrid.vue';
+    import CustomSelect from '../components/ui/CustomSelect.vue';
     import { useTabsSwipe } from '../composables/useTabsSwipe';
     import { useAlertStore } from '../stores/useAlertStore';
     import { useFilterStore } from '../stores/useFilterStore';
@@ -71,6 +73,7 @@
     const showFilter = ref(false);
     const isModalOpen = ref(false);
     const isCategoryModalOpen = ref(false);
+    const isImportModalOpen = ref(false);
     const registryToEdit = ref<Registry | null>(null);
     
     // Filtros locais reativos
@@ -471,6 +474,14 @@
                     <span>Filtrar</span>
                     <span v-if="activeFiltersCount > 0" class="filter-count-pill">{{ activeFiltersCount }}</span>
                 </button>
+                <button
+                    v-if="currentTab !== 'categorias'"
+                    class="btn-secondary"
+                    @click="isImportModalOpen = true"
+                    title="Importar fatura ou extrato bancário (CSV / OFX)"
+                >
+                    <PhUploadSimple size="18" /> Importar
+                </button>
                 <button class="btn-secondary" @click="exportToExcel">
                     <PhMicrosoftExcelLogo size="18" /> Excel
                 </button>
@@ -485,20 +496,30 @@
                         </div>
                         <div class="input-group" v-if="currentTab !== 'categorias'">
                             <label>Categoria</label>
-                            <select v-model="searchCategory">
-                                <option value="">Todas as categorias</option>
-                                <option v-for="category in categories" :key="category.idCategory" :value="category.idCategory">
-                                    {{ category.description }}
-                                </option>
-                            </select> 
+                            <CustomSelect
+                                v-model="searchCategory"
+                                :options="[
+                                    { value: '', label: 'Todas as categorias' },
+                                    ...categories.map((c: any) => ({
+                                        value: c.idCategory,
+                                        label: c.description,
+                                        color: c.color || '#6366F1'
+                                    }))
+                                ]"
+                                compact
+                            />
                         </div>
                         <div class="input-group" v-if="currentTab === 'compras'">
                             <label>Status</label>
-                            <select v-model="searchStatus">
-                                <option value="all">Todos (Pagos + Pendentes)</option>
-                                <option value="paid">Apenas Efetivados</option>
-                                <option value="pending">Apenas Pendentes</option>
-                            </select>
+                            <CustomSelect
+                                v-model="searchStatus"
+                                :options="[
+                                    { value: 'all', label: 'Todos (Pagos + Pendentes)' },
+                                    { value: 'paid', label: 'Apenas Efetivados' },
+                                    { value: 'pending', label: 'Apenas Pendentes' }
+                                ]"
+                                compact
+                            />
                         </div>
                         <div class="input-group" v-if="currentTab !== 'categorias'">
                             <label>Data específica</label>
@@ -547,6 +568,12 @@
             :categoryData="registryToEdit" 
             @close="isCategoryModalOpen = false" 
             @saved="() => { fetchCategories(); fetchRegistries(); }"
+        />
+
+        <ImportStatementModal
+            v-if="isImportModalOpen"
+            @close="isImportModalOpen = false"
+            @imported="fetchRegistries"
         />
     </div>
 </template>

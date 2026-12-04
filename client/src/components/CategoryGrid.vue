@@ -2,11 +2,27 @@
     import { ref, computed } from 'vue';
     import { PhPalette, PhTrash, PhPencilSimple } from '@phosphor-icons/vue';
     import ConfirmModal from './ConfirmModal.vue';
-    
+    import { getCategoryBudget } from '../utils/categoryBudgets';
+
     const props = defineProps<{ items: any[] }>();
 
     const expenseCategories = computed(() => props.items.filter(cat => cat.type === 'despesa'));
-    const incomeCategories = computed(() => props.items.filter(cat => cat.type === 'receita'))
+    const incomeCategories = computed(() => props.items.filter(cat => cat.type === 'receita'));
+
+    const getBudgetProgress = (cat: any) => {
+        const limit = getCategoryBudget(cat.idCategory);
+        if (limit <= 0) return null;
+        const spent = Number(cat.value || 0);
+        const pct = Math.round((spent / limit) * 100);
+        const status: 'ok' | 'warn' | 'over' = pct >= 100 ? 'over' : pct >= 75 ? 'warn' : 'ok';
+        return {
+            limit,
+            spent,
+            pct,
+            barWidth: Math.min(100, pct),
+            status
+        };
+    };
 
 
     const emit = defineEmits(['add', 'edit', 'delete']);
@@ -40,24 +56,44 @@
                 <h3 class="group-title">Categorias de Gastos</h3>
                 <div class="categories-grid">
                     <div class="cat-card hover-lift" v-for="cat in expenseCategories" :key="cat.idCategory">
-                        <div class="cat-card-left">
-                            <PhPalette size="20" :style="{ color: cat.color }" weight="fill" />
-                            <div class="cat-info-stack">
-                                <span class="title">{{ cat.description }}</span>
-                                <span v-if="Number(cat.value) > 0" class="cat-month-total expense">
-                                    {{ toBRL(cat.value) }} no mês
-                                    <template v-if="cat.count">({{ cat.count }})</template>
-                                </span>
-                                <span v-else class="cat-month-total muted">Sem lançamentos no mês</span>
+                        <div class="cat-card-top">
+                            <div class="cat-card-left">
+                                <PhPalette size="20" :style="{ color: cat.color }" weight="fill" />
+                                <div class="cat-info-stack">
+                                    <span class="title">{{ cat.description }}</span>
+                                    <span v-if="Number(cat.value) > 0" class="cat-month-total expense">
+                                        {{ toBRL(cat.value) }} no mês
+                                        <template v-if="cat.count">({{ cat.count }})</template>
+                                    </span>
+                                    <span v-else class="cat-month-total muted">Sem lançamentos no mês</span>
+                                </div>
+                            </div>
+                            <div class="cat-card-actions" style="display: flex; gap: 4px;">
+                                <button class="icon-btn edit-btn" @click="emit('edit', cat)" title="Editar categoria e teto mensal">
+                                    <PhPencilSimple size="18" />
+                                </button>
+                                <button class="icon-btn delete-btn" @click="confirmDelete(cat.idCategory)" title="Excluir">
+                                    <PhTrash size="18" />
+                                </button>
                             </div>
                         </div>
-                        <div class="cat-card-actions" style="display: flex; gap: 4px;">
-                            <button class="icon-btn edit-btn" @click="emit('edit', cat)" title="Editar categoria">
-                                <PhPencilSimple size="18" />
-                            </button>
-                            <button class="icon-btn delete-btn" @click="confirmDelete(cat.idCategory)" title="Excluir">
-                                <PhTrash size="18" />
-                            </button>
+
+                        <!-- Barra de Teto Mensal (Orçamento) -->
+                        <div v-if="getBudgetProgress(cat)" class="cat-budget-box">
+                            <div class="cat-budget-meta">
+                                <span class="cat-month-total">Teto: {{ toBRL(getBudgetProgress(cat)!.limit) }}</span>
+                                <strong :class="['budget-pct', getBudgetProgress(cat)!.status]">
+                                    {{ getBudgetProgress(cat)!.pct }}%
+                                    <template v-if="getBudgetProgress(cat)!.status === 'over'"> • Estourou</template>
+                                </strong>
+                            </div>
+                            <div class="cat-budget-track">
+                                <div
+                                    class="cat-budget-fill"
+                                    :class="getBudgetProgress(cat)!.status"
+                                    :style="{ width: `${getBudgetProgress(cat)!.barWidth}%` }"
+                                ></div>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -66,24 +102,26 @@
                 <h3 class="group-title">Categorias de Entradas</h3>
                 <div class="categories-grid">
                     <div class="cat-card hover-lift" v-for="cat in incomeCategories" :key="cat.idCategory">
-                        <div class="cat-card-left">
-                            <PhPalette size="20" :style="{ color: cat.color }" weight="fill" />
-                            <div class="cat-info-stack">
-                                <span class="title">{{ cat.description }}</span>
-                                <span v-if="Number(cat.value) > 0" class="cat-month-total income">
-                                    + {{ toBRL(cat.value) }} no mês
-                                    <template v-if="cat.count">({{ cat.count }})</template>
-                                </span>
-                                <span v-else class="cat-month-total muted">Sem lançamentos no mês</span>
+                        <div class="cat-card-top">
+                            <div class="cat-card-left">
+                                <PhPalette size="20" :style="{ color: cat.color }" weight="fill" />
+                                <div class="cat-info-stack">
+                                    <span class="title">{{ cat.description }}</span>
+                                    <span v-if="Number(cat.value) > 0" class="cat-month-total income">
+                                        + {{ toBRL(cat.value) }} no mês
+                                        <template v-if="cat.count">({{ cat.count }})</template>
+                                    </span>
+                                    <span v-else class="cat-month-total muted">Sem lançamentos no mês</span>
+                                </div>
                             </div>
-                        </div>
-                        <div class="cat-card-actions" style="display: flex; gap: 4px;">
-                            <button class="icon-btn edit-btn" @click="emit('edit', cat)" title="Editar categoria">
-                                <PhPencilSimple size="18" />
-                            </button>
-                            <button class="icon-btn delete-btn" @click="confirmDelete(cat.idCategory)" title="Excluir">
-                                <PhTrash size="18" />
-                            </button>
+                            <div class="cat-card-actions" style="display: flex; gap: 4px;">
+                                <button class="icon-btn edit-btn" @click="emit('edit', cat)" title="Editar categoria">
+                                    <PhPencilSimple size="18" />
+                                </button>
+                                <button class="icon-btn delete-btn" @click="confirmDelete(cat.idCategory)" title="Excluir">
+                                    <PhTrash size="18" />
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -147,9 +185,35 @@
     }
     .cat-card {
         background-color: var(--bg-card); border: 1px solid var(--border-color);
-        padding: 1.2rem; border-radius: 12px;
-        display: flex; justify-content: space-between; align-items: center;
+        padding: 1.15rem 1.2rem; border-radius: 12px;
+        display: flex; flex-direction: column; gap: 0.7rem;
     }
+    .cat-card-top {
+        display: flex; justify-content: space-between; align-items: center; gap: 0.75rem;
+    }
+    .cat-budget-box {
+        display: flex; flex-direction: column; gap: 5px;
+        padding-top: 0.6rem; border-top: 1px solid var(--border-color);
+    }
+    .cat-budget-meta {
+        display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+        font-size: 0.73rem;
+    }
+    .budget-pct { font-weight: 700; font-feature-settings: "tnum"; }
+    .budget-pct.ok { color: var(--success-text); }
+    .budget-pct.warn { color: #F59E0B; }
+    .budget-pct.over { color: var(--danger-color); }
+    .cat-budget-track {
+        width: 100%; height: 6px; border-radius: 99px;
+        background: var(--bg-elevated); overflow: hidden;
+    }
+    .cat-budget-fill {
+        height: 100%; border-radius: 99px;
+        transition: width 0.25s ease;
+    }
+    .cat-budget-fill.ok { background: #10B981; }
+    .cat-budget-fill.warn { background: #F59E0B; }
+    .cat-budget-fill.over { background: #EF4444; }
     .cat-card-left { display: flex; align-items: center; gap: 12px; }
     .cat-card-left .title { font-weight: 600; font-size: 0.95rem; color: var(--text-primary); }
     .cat-info-stack { display: flex; flex-direction: column; gap: 2px; }
