@@ -4,8 +4,10 @@
     import { storeToRefs } from "pinia";
     import {
         PhArrowDownLeft, PhArrowUpRight, PhChartBar, PhCreditCard,
-        PhListDashes, PhReceipt, PhWifiHigh,
-        PhArrowsClockwise, PhX, PhCalendarCheck, PhWhatsappLogo, PhPlus
+        PhListDashes, PhReceipt, PhWifiHigh, PhCaretLeft, PhCaretRight,
+        PhArrowsClockwise, PhX, PhCalendarCheck, PhWhatsappLogo, PhPlus,
+        PhForkKnife, PhCar, PhLightning, PhFirstAidKit, PhHouseLine,
+        PhGameController, PhGift, PhTrendUp, PhGraduationCap
     } from '@phosphor-icons/vue';
     import VueApexCharts from 'vue3-apexcharts';
     import type { ApexOptions } from 'apexcharts';
@@ -14,6 +16,7 @@
     import { usePiggybankStore } from "../stores/usePiggybankStore";
     import { useFilterStore } from "../stores/useFilterStore";
     import { useFinanceStore } from "../stores/useFinanceStore";
+    import { getCardLimit, setCardLimit } from "../utils/cardLimits";
 
     const router = useRouter();
     const profileStore = useProfileStore();
@@ -33,10 +36,83 @@
     const activeCard3D = ref<any | null>(null);
     const isCardFlipped = ref(false);
     const isQuickTxModalOpen = ref(false);
+    const cardsScrollRef = ref<HTMLElement | null>(null);
+    const cardLimitVersion = ref(0);
+    const activeCardLimitInput = ref<number>(0);
 
     const openCardShowcase = (card: any) => {
         activeCard3D.value = card;
         isCardFlipped.value = false;
+        activeCardLimitInput.value = getCardLimit(card);
+    };
+
+    const saveActiveCardLimit = () => {
+        if (!activeCard3D.value) return;
+        const cardId = activeCard3D.value.id_payment ?? activeCard3D.value.idPayment;
+        if (cardId === undefined || cardId === null) return;
+        setCardLimit(cardId, Number(activeCardLimitInput.value) || 0);
+        cardLimitVersion.value++;
+    };
+
+    const scrollCards = (dir: -1 | 1) => {
+        const container = cardsScrollRef.value;
+        if (!container) return;
+        const firstCard = container.querySelector('.credit-card-mockup') as HTMLElement | null;
+        const step = firstCard ? firstCard.offsetWidth + 14 : 259;
+        container.scrollBy({ left: dir * step, behavior: 'smooth' });
+    };
+
+    const commitmentPct = computed(() => {
+        if (totalIncome.value <= 0) return totalExpense.value > 0 ? 100 : 0;
+        return Math.round((totalExpense.value / totalIncome.value) * 100);
+    });
+
+    const getCardMonthTotal = (card: any): number => {
+        const cardId = card.id_payment || card.idPayment;
+        return allMonthInstallments.value
+            .filter((i: any) => i.fin_purchase?.payment_id === cardId)
+            .reduce((acc, curr) => acc + Number(curr.value || 0), 0);
+    };
+
+    const getCardUsageInfo = (card: any) => {
+        // Lê cardLimitVersion para reagir imediatamente quando o limite é salvo
+        void cardLimitVersion.value;
+        const spent = getCardMonthTotal(card);
+        const limit = getCardLimit(card);
+        if (limit > 0) {
+            const pct = Math.min(999, Math.round((spent / limit) * 100));
+            const status: 'ok' | 'warn' | 'over' = pct >= 95 ? 'over' : pct >= 75 ? 'warn' : 'ok';
+            return {
+                hasLimit: true,
+                pct,
+                barWidth: Math.min(100, pct),
+                status,
+                label: `${pct}% do limite`
+            };
+        }
+        const totalExp = totalExpense.value > 0 ? totalExpense.value : 0;
+        const sharePct = totalExp > 0 ? Math.min(100, Math.round((spent / totalExp) * 100)) : 0;
+        return {
+            hasLimit: false,
+            pct: sharePct,
+            barWidth: sharePct,
+            status: 'neutral' as const,
+            label: sharePct > 0 ? `${sharePct}% das saídas` : 'Sem gastos no mês'
+        };
+    };
+
+    const getCategoryIcon = (categoryName: string = '') => {
+        const norm = categoryName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        if (norm.includes('aliment') || norm.includes('mercado') || norm.includes('restaur') || norm.includes('comida')) return PhForkKnife;
+        if (norm.includes('transp') || norm.includes('carro') || norm.includes('combust') || norm.includes('uber')) return PhCar;
+        if (norm.includes('assinat') || norm.includes('saas') || norm.includes('stream') || norm.includes('conta')) return PhLightning;
+        if (norm.includes('saude') || norm.includes('farmac') || norm.includes('medic')) return PhFirstAidKit;
+        if (norm.includes('morad') || norm.includes('casa') || norm.includes('alug')) return PhHouseLine;
+        if (norm.includes('lazer') || norm.includes('entreten') || norm.includes('jogo')) return PhGameController;
+        if (norm.includes('present') || norm.includes('compra') || norm.includes('vestu')) return PhGift;
+        if (norm.includes('invest') || norm.includes('aplic') || norm.includes('poup')) return PhTrendUp;
+        if (norm.includes('educ') || norm.includes('curso') || norm.includes('livro')) return PhGraduationCap;
+        return PhReceipt;
     };
 
     const closeCardShowcase = () => {
@@ -196,13 +272,17 @@
                 title: i.title,
                 value: Number(i.value),
                 date: i.date,
-                type: 'income'
+                type: 'income',
+                categoryName: 'Entrada',
+                categoryColor: '#10B981'
             }));
             const mappedExpenses = expenseList.slice(0, 5).map((e: any) => ({
                 title: e.fin_purchase?.title || 'Despesa',
                 value: Number(e.value),
                 date: e.dueDate,
-                type: 'expense'
+                type: 'expense',
+                categoryName: e.fin_purchase?.fin_category?.description || '',
+                categoryColor: e.fin_purchase?.fin_category?.color || '#6366F1'
             }));
 
             recentTransactions.value = [...mappedIncomes, ...mappedExpenses]
@@ -231,6 +311,11 @@
         }).format(value);
     };
 
+    const formatSignedBalance = (value: number) => {
+        const abs = formatCurrency(Math.abs(value || 0));
+        return value < 0 ? `− ${abs}` : abs;
+    };
+
     const formatDate = (dateStr: string) => {
         if (!dateStr) return "";
         const onlyDate = dateStr.split('T')[0] || "";
@@ -250,12 +335,6 @@
                 <p>Resumo inteligente do seu patrimônio e fluxo de caixa</p>
             </div>
             <div class="header-actions">
-                <button class="btn-secondary" @click="$router.push('/dashboard')">
-                    <PhChartBar size="18" /> Dashboard Completo
-                </button>
-                <button class="btn-secondary" @click="$router.push('/records')">
-                    <PhListDashes size="18" /> Ver Registros
-                </button>
                 <button class="btn-primary" @click="isQuickTxModalOpen = true">
                     <PhPlus size="18" weight="bold" /> Novo Lançamento
                 </button>
@@ -271,11 +350,35 @@
 
         <div class="dashboard-grid">
             <!-- CARTÃO DE SALDO -->
-            <div class="card balance-card">
+            <div class="card balance-card" :class="{ 'is-negative-card': currentBalance < 0 }">
                 <div class="balance-top-row">
                     <span class="balance-badge">Saldo disponível no mês</span>
+                    <span v-if="currentBalance < 0" class="balance-alert-pill">Acima do orçamento</span>
                 </div>
-                <h2 class="balance-amount">{{ formatCurrency(currentBalance) }}</h2>
+                <h2 class="balance-amount" :class="{ 'is-negative': currentBalance < 0 }">
+                    {{ formatSignedBalance(currentBalance) }}
+                </h2>
+
+                <!-- Barra Entradas vs. Saídas (elimina espaço morto com contexto real) -->
+                <div class="balance-flow-meter">
+                    <div class="bfm-meta">
+                        <span v-if="currentBalance < 0" class="bfm-warn">
+                            Saídas superam entradas em <strong>{{ formatCurrency(Math.abs(currentBalance)) }}</strong>
+                        </span>
+                        <span v-else>
+                            Comprometido: <strong>{{ commitmentPct }}%</strong> das entradas
+                        </span>
+                        <span class="bfm-pct">{{ Math.min(999, commitmentPct) }}%</span>
+                    </div>
+                    <div class="bfm-track">
+                        <div
+                            class="bfm-fill"
+                            :class="{ danger: currentBalance < 0, warn: currentBalance >= 0 && commitmentPct >= 80 }"
+                            :style="{ width: `${Math.min(100, commitmentPct)}%` }"
+                        ></div>
+                    </div>
+                </div>
+
                 <div class="balance-details">
                     <div class="financial-item">
                         <div class="icon-circle icon-income">
@@ -303,11 +406,21 @@
             <div class="card mycards-card">
                 <div class="card-header">
                     <h3>Meus Cartões</h3>
-                    <button class="btn-details" @click="$router.push('/profile')">
-                        <PhCreditCard size="15" /> Gerenciar
-                    </button>
+                    <div class="cards-header-actions">
+                        <div v-if="creditCards.length > 2" class="cards-nav-arrows">
+                            <button type="button" class="card-arrow-btn" @click="scrollCards(-1)" aria-label="Cartões anteriores">
+                                <PhCaretLeft size="14" weight="bold" />
+                            </button>
+                            <button type="button" class="card-arrow-btn" @click="scrollCards(1)" aria-label="Próximos cartões">
+                                <PhCaretRight size="14" weight="bold" />
+                            </button>
+                        </div>
+                        <button class="btn-details" @click="$router.push('/profile')">
+                            <PhCreditCard size="15" /> Gerenciar
+                        </button>
+                    </div>
                 </div>
-                <div class="cards-scroll-container" v-if="creditCards.length > 0">
+                <div ref="cardsScrollRef" class="cards-scroll-container" v-if="creditCards.length > 0">
                     <div
                         class="credit-card-mockup"
                         v-for="card in creditCards"
@@ -322,6 +435,17 @@
                         </div>
                         <div class="cc-body">
                             <p class="cc-name">{{ card.nickname || 'Meu Cartão' }}</p>
+                            <div class="cc-invoice-row">
+                                <strong class="cc-invoice-val">{{ formatCurrency(getCardMonthTotal(card)) }}</strong>
+                                <span class="cc-limit-pill">{{ getCardUsageInfo(card).label }}</span>
+                            </div>
+                            <div class="cc-usage-track">
+                                <div
+                                    class="cc-usage-fill"
+                                    :class="getCardUsageInfo(card).status"
+                                    :style="{ width: `${getCardUsageInfo(card).barWidth}%` }"
+                                ></div>
+                            </div>
                             <div class="cc-footer-row">
                                 <span class="cc-dates">Fecha dia {{ card.closing_day || '--' }} • Vence dia {{ card.due_day || '--' }}</span>
                                 <span class="cc-dots">••••</span>
@@ -347,16 +471,23 @@
                 </div>
                 <div class="transactions-list">
                     <div class="transaction-item" v-for="(tx, index) in recentTransactions" :key="index">
-                        <div class="tx-icon" :class="tx.type === 'income' ? 'icon-income' : 'icon-neutral'">
+                        <div
+                            class="tx-icon"
+                            :class="tx.type === 'income' ? 'icon-income' : 'icon-category'"
+                            :style="tx.type === 'expense' ? { backgroundColor: `${tx.categoryColor}1f`, color: tx.categoryColor, borderColor: `${tx.categoryColor}38` } : undefined"
+                        >
                             <PhArrowDownLeft v-if="tx.type === 'income'" size="16" weight="bold" />
-                            <PhReceipt v-else size="16" weight="duotone" />
+                            <component :is="getCategoryIcon(tx.categoryName)" v-else size="16" weight="duotone" />
                         </div>
                         <div class="tx-info">
                             <h4>{{ tx.title }}</h4>
-                            <p>{{ formatDate(tx.date) }}</p>
+                            <p>
+                                {{ formatDate(tx.date) }}
+                                <template v-if="tx.type === 'expense' && tx.categoryName"> • {{ tx.categoryName }}</template>
+                            </p>
                         </div>
                         <div class="tx-value" :class="{ 'positive': tx.type === 'income' }">
-                            {{ tx.type === 'expense' ? '- ' : '+ ' }}{{ formatCurrency(tx.value) }}
+                            {{ tx.type === 'expense' ? '− ' : '+ ' }}{{ formatCurrency(tx.value) }}
                         </div>
                     </div>
                     
@@ -379,19 +510,25 @@
                     <div class="donut-box">
                         <VueApexCharts
                             type="donut"
-                            width="180"
-                            height="180"
+                            width="220"
+                            height="220"
                             :options="donutOptions"
                             :series="donutSeries"
                         />
                     </div>
 
                     <div class="stats-legend-list">
-                        <div class="legend-item" v-for="cat in categoryStats" :key="cat.label">
+                        <div
+                            class="legend-item"
+                            :class="{ 'is-top': idx === 0 }"
+                            v-for="(cat, idx) in categoryStats"
+                            :key="cat.label"
+                        >
                             <div class="legend-top">
                                 <div class="legend-name">
                                     <span class="legend-dot" :style="{ backgroundColor: cat.color }"></span>
                                     <span class="legend-label">{{ cat.label }}</span>
+                                    <span v-if="idx === 0" class="legend-top-tag">maior</span>
                                 </div>
                                 <div class="legend-numbers">
                                     <span class="legend-val">{{ formatCurrency(cat.value) }}</span>
@@ -496,6 +633,24 @@
                             </div>
                         </div>
 
+                        <!-- Definição rápida de limite do cartão -->
+                        <div class="stage-limit-box">
+                            <label>Limite do cartão (R$)</label>
+                            <div class="stage-limit-row">
+                                <input
+                                    type="number"
+                                    min="0"
+                                    step="100"
+                                    v-model.number="activeCardLimitInput"
+                                    placeholder="Ex: 5000"
+                                    @keyup.enter="saveActiveCardLimit"
+                                />
+                                <button type="button" class="btn-secondary stage-limit-btn" @click="saveActiveCardLimit">
+                                    Salvar limite
+                                </button>
+                            </div>
+                        </div>
+
                         <!-- Ações Abaixo do Cartão 3D -->
                         <div class="stage-actions">
                             <button type="button" class="btn-secondary stage-btn" @click="isCardFlipped = !isCardFlipped">
@@ -521,7 +676,7 @@
             title="Somma Bot no WhatsApp"
             aria-label="Abrir conversa com o Somma Bot no WhatsApp"
         >
-            <PhWhatsappLogo :size="28" weight="fill" />
+            <PhWhatsappLogo :size="22" weight="fill" />
         </a>
     </div>
 </template>
@@ -530,7 +685,8 @@
 .home-container {
     display: flex;
     flex-direction: column;
-    gap: 1.5rem;
+    gap: 1.15rem;
+    margin-bottom: -4.25rem;
 }
 
 .home-header {
@@ -565,13 +721,13 @@
 .dashboard-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 1.25rem;
+    gap: 1.1rem;
 }
 
 .card {
     background-color: var(--bg-card);
     border-radius: 16px;
-    padding: 1.5rem;
+    padding: 1.25rem 1.4rem;
     border: 1px solid var(--border-color);
     box-shadow: var(--shadow-sm);
     display: flex;
@@ -628,13 +784,90 @@
     border: 1px solid var(--border-color);
 }
 
+.balance-card.is-negative-card {
+    border-color: rgba(244, 63, 94, 0.28);
+}
+
+.balance-alert-pill {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--danger-text);
+    background: var(--danger-bg);
+    border: 1px solid rgba(244, 63, 94, 0.28);
+    padding: 3px 9px;
+    border-radius: 99px;
+}
+
 .balance-amount {
-    font-size: 2.5rem;
+    font-size: 2.45rem;
     font-weight: 800;
     color: var(--card-highlight-text);
-    margin: 0 0 1.75rem 0;
+    margin: 0 0 1.1rem 0;
     letter-spacing: -0.03em;
     font-feature-settings: "tnum";
+}
+
+.balance-amount.is-negative {
+    color: var(--danger-text);
+}
+
+.balance-flow-meter {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    margin-bottom: 1.25rem;
+}
+
+.bfm-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.bfm-meta strong {
+    color: var(--text-primary);
+    font-feature-settings: "tnum";
+}
+
+.bfm-warn {
+    color: var(--danger-text);
+}
+
+.bfm-warn strong {
+    color: var(--danger-text);
+}
+
+.bfm-pct {
+    font-size: 0.74rem;
+    font-weight: 700;
+    font-feature-settings: "tnum";
+    color: var(--text-secondary);
+}
+
+.bfm-track {
+    width: 100%;
+    height: 6px;
+    border-radius: 99px;
+    background: rgba(148, 163, 184, 0.16);
+    overflow: hidden;
+}
+
+.bfm-fill {
+    height: 100%;
+    border-radius: 99px;
+    background: var(--primary-color);
+    transition: width 0.3s ease;
+}
+
+.bfm-fill.warn {
+    background: #F59E0B;
+}
+
+.bfm-fill.danger {
+    background: var(--danger-color);
 }
 
 .balance-details {
@@ -678,7 +911,7 @@
 }
 
 .financial-text span {
-    font-size: 0.75rem;
+    font-size: 0.8rem;
     color: var(--text-secondary);
     font-weight: 500;
 }
@@ -691,21 +924,58 @@
     font-feature-settings: "tnum";
 }
 
-/* === FORMAS DE PAGAMENTO === */
+/* === FORMAS DE PAGAMENTO (NEUTRO METÁLICO COM ACENTO DE MARCA) === */
+.cards-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.cards-nav-arrows {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.card-arrow-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.card-arrow-btn:hover {
+    color: var(--text-primary);
+    border-color: rgba(148, 163, 184, 0.4);
+    background: var(--bg-card);
+}
+
 .cards-scroll-container {
     display: flex;
     align-items: center;
     overflow-x: auto;
-    gap: 1rem;
-    padding-bottom: 0.5rem;
-    scrollbar-width: thin;
-    scrollbar-color: var(--border-color) transparent;
+    gap: 0.85rem;
+    padding-bottom: 0.35rem;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+}
+
+.cards-scroll-container::-webkit-scrollbar {
+    display: none;
 }
 
 .credit-card-mockup {
     min-width: 245px;
     height: 148px;
     flex-shrink: 0;
+    scroll-snap-align: start;
     padding: 1.25rem;
     border-radius: 14px;
     border: 1px solid rgba(255, 255, 255, 0.14);
@@ -750,11 +1020,136 @@
     gap: 0.35rem;
 }
 
+.cc-invoice-row {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
 .cc-name {
-    font-size: 1.05rem;
+    font-size: 0.96rem;
     font-weight: 700;
     margin: 0;
     letter-spacing: -0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cc-invoice-val {
+    font-size: 1.05rem;
+    font-weight: 800;
+    color: #FFFFFF;
+    font-feature-settings: "tnum";
+    flex-shrink: 0;
+}
+
+.cc-limit-pill {
+    font-size: 0.67rem;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.92);
+    white-space: nowrap;
+}
+
+.cc-usage-track {
+    width: 100%;
+    height: 4px;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.2);
+    overflow: hidden;
+    margin: 2px 0;
+}
+
+.cc-usage-fill {
+    height: 100%;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.88);
+    transition: width 0.28s ease;
+}
+
+.cc-usage-fill.neutral {
+    background: rgba(255, 255, 255, 0.65);
+}
+
+.cc-usage-fill.warn {
+    background: #FBBF24;
+}
+
+.cc-usage-fill.over {
+    background: #FB7185;
+}
+
+.stage-limit-box {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.75rem 0.9rem;
+    border-radius: 12px;
+    background: rgba(18, 20, 28, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.stage-limit-box label {
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #CBD5E1;
+}
+
+.stage-limit-row {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.stage-limit-row input {
+    flex: 1;
+    padding: 0.5rem 0.75rem;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.06);
+    color: #FFFFFF;
+    font-family: inherit;
+    font-size: 0.88rem;
+    outline: none;
+}
+
+.stage-limit-btn {
+    padding: 0.5rem 0.85rem;
+    font-size: 0.8rem;
+    white-space: nowrap;
+}
+
+.legend-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.4rem 0.6rem;
+    border-radius: 10px;
+    border: 1px solid transparent;
+}
+
+.legend-item.is-top {
+    background: var(--bg-elevated);
+    border-color: var(--border-color);
+}
+
+.legend-item.is-top .legend-pct {
+    background: var(--bg-card);
+}
+
+.legend-top-tag {
+    font-size: 0.64rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 1px 6px;
+    border-radius: 99px;
+    background: var(--primary-subtle);
+    color: var(--primary-color);
+    flex-shrink: 0;
 }
 
 .cc-footer-row {
@@ -765,13 +1160,17 @@
 
 .cc-dates {
     font-size: 0.72rem;
-    opacity: 0.8;
+    opacity: 0.85;
 }
 
 .cc-dots {
     font-size: 0.85rem;
     letter-spacing: 2px;
     opacity: 0.8;
+}
+
+.icon-category {
+    border: 1px solid transparent;
 }
 
 /* === TRANSAÇÕES === */
@@ -832,8 +1231,8 @@
 
 .tx-info p {
     margin: 2px 0 0 0;
-    font-size: 0.75rem;
-    color: var(--text-muted);
+    font-size: 0.78rem;
+    color: var(--text-secondary);
 }
 
 .tx-value {
@@ -1361,32 +1760,37 @@
     flex: 1;
 }
 
-/* === BOTÃO FLUTUANTE CLÁSSICO DO WHATSAPP === */
+/* === BOTÃO FLUTUANTE DISCRETO DO WHATSAPP === */
 .whatsapp-fab {
     position: fixed;
-    bottom: calc(24px + env(safe-area-inset-bottom, 0px));
-    right: 24px;
+    bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+    right: 20px;
     z-index: 950;
-    width: 52px;
-    height: 52px;
-    border-radius: 50%;
-    background-color: #25D366;
-    color: #FFFFFF;
+    width: 44px;
+    height: 44px;
+    border-radius: 13px;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    color: #10B981;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     text-decoration: none;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
-    transition: transform 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+    transition: transform 0.18s ease, background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .whatsapp-fab:hover {
-    background-color: #20BD5A;
+    background-color: rgba(16, 185, 129, 0.14);
+    border-color: rgba(16, 185, 129, 0.45);
     transform: translateY(-2px);
-    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
 }
 
 @media (max-width: 640px) {
+    .home-container {
+        margin-bottom: 0;
+    }
     .whatsapp-fab {
         bottom: calc(18px + env(safe-area-inset-bottom, 0px));
         right: 16px;
