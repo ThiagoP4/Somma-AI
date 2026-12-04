@@ -204,7 +204,216 @@ const handleSave = async () => {
 
 <template>
     <div class="story-overlay" @click.self="$emit('close')">
+        <!-- MODO EDIÇÃO DIRETA (TELA ÚNICA — SEM REFAZER OS 4 PASSOS) -->
         <div
+            v-if="isEditing"
+            class="edit-direct-card"
+            :style="{ '--story-accent': brandAccentColor }"
+        >
+            <div class="story-ambient-glow"></div>
+
+            <div class="story-top-header">
+                <div class="story-author">
+                    <img
+                        v-if="selectedBank && getBankLogoUrl(selectedBank)"
+                        :src="getBankLogoUrl(selectedBank) ?? undefined"
+                        :alt="selectedBank"
+                        class="story-bank-avatar"
+                        @error="(e) => handleImageError(e, selectedBank)"
+                    />
+                    <div v-else class="story-bank-fallback">
+                        <PhBank size="18" weight="duotone" />
+                    </div>
+                    <div class="story-author-meta">
+                        <strong>Editar Aplicação</strong>
+                        <span>{{ selectedBank }} • {{ customAlias || productType }}</span>
+                    </div>
+                </div>
+
+                <button type="button" class="story-close-btn" @click="$emit('close')" aria-label="Fechar">
+                    <PhX size="20" weight="bold" />
+                </button>
+            </div>
+
+            <form class="edit-direct-body" @submit.prevent="handleSave">
+                <div class="edit-grid-2">
+                    <div class="story-field-box">
+                        <label>Instituição / Banco</label>
+                        <select v-model="selectedBank" class="story-text-input">
+                            <option v-for="bank in POPULAR_BANKS" :key="bank.id" :value="bank.name">
+                                {{ bank.name }}
+                            </option>
+                            <option value="Outro Banco">Outro Banco</option>
+                        </select>
+                    </div>
+
+                    <div class="story-field-box">
+                        <label>Apelido da Aplicação</label>
+                        <input
+                            v-model="customAlias"
+                            type="text"
+                            placeholder="Ex: Turbo NuCel, Reserva..."
+                            class="story-text-input"
+                        />
+                    </div>
+                </div>
+
+                <div class="story-field-box">
+                    <label>Modalidade</label>
+                    <select
+                        :value="productType"
+                        @change="selectProductCard(($event.target as HTMLSelectElement).value)"
+                        class="story-text-input"
+                    >
+                        <option v-for="prod in productCards" :key="prod.id" :value="prod.id">
+                            {{ prod.label }} — {{ prod.desc }}
+                        </option>
+                    </select>
+                </div>
+
+                <div class="edit-section-box">
+                    <label class="edit-section-label">Rentabilidade</label>
+                    <div class="indexer-pills-row">
+                        <button type="button" class="idx-pill" :class="{ active: indexer === 'CDI' }" @click="onIndexerSelect('CDI')">% do CDI</button>
+                        <button type="button" class="idx-pill" :class="{ active: indexer === 'PREFIXADO' }" @click="onIndexerSelect('PREFIXADO')">Prefixado</button>
+                        <button type="button" class="idx-pill" :class="{ active: indexer === 'IPCA' }" @click="onIndexerSelect('IPCA')">IPCA +</button>
+                        <button type="button" class="idx-pill" :class="{ active: indexer === 'NONE' }" @click="onIndexerSelect('NONE')">Sem Juros</button>
+                    </div>
+
+                    <div v-if="indexer !== 'NONE'" class="edit-rate-row">
+                        <div class="edit-rate-input-wrap">
+                            <input
+                                v-model.number="rateValue"
+                                type="number"
+                                step="0.5"
+                                min="0"
+                                class="story-text-input edit-rate-input"
+                            />
+                            <span class="edit-rate-unit">
+                                {{ indexer === 'CDI' ? '% do CDI' : indexer === 'PREFIXADO' ? '% a.a.' : '% + IPCA' }}
+                            </span>
+                        </div>
+
+                        <div v-if="indexer === 'CDI'" class="cdi-presets-row edit-presets">
+                            <button
+                                v-for="preset in cdiQuickPresets"
+                                :key="preset"
+                                type="button"
+                                class="cdi-chip"
+                                :class="{ active: Number(rateValue) === preset }"
+                                @click="rateValue = preset"
+                            >
+                                {{ preset }}%
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="edit-grid-2">
+                    <div class="story-field-box">
+                        <label>Saldo Atual (R$)</label>
+                        <input
+                            v-model.number="initialAmount"
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            class="story-text-input"
+                        />
+                    </div>
+
+                    <div class="story-field-box">
+                        <label>Meta (R$) <small>(0 = sem meta)</small></label>
+                        <input
+                            v-model.number="targetAmount"
+                            type="number"
+                            min="0"
+                            step="100"
+                            class="story-text-input"
+                        />
+                    </div>
+                </div>
+
+                <div v-if="previewMonthlyNetBrl > 0" class="live-yield-preview">
+                    <PhSparkle size="15" weight="fill" />
+                    <span>Estimativa atual: <strong>+{{ formatCurrency(previewMonthlyNetBrl) }}/mês</strong> líquidos</span>
+                </div>
+
+                <div class="liquidity-story-row">
+                    <button
+                        type="button"
+                        class="liq-story-card"
+                        :class="{ active: liquidity === 'daily' }"
+                        @click="onLiquidityChange('daily')"
+                    >
+                        <PhLightning size="16" weight="fill" />
+                        <div>
+                            <strong>Resgate Livre</strong>
+                            <span>Liquidez diária</span>
+                        </div>
+                    </button>
+
+                    <button
+                        type="button"
+                        class="liq-story-card locked"
+                        :class="{ active: liquidity === 'maturity' }"
+                        @click="onLiquidityChange('maturity')"
+                    >
+                        <PhLockKey size="16" weight="fill" />
+                        <div>
+                            <strong>No Vencimento</strong>
+                            <span>Travado até a data</span>
+                        </div>
+                    </button>
+                </div>
+
+                <div v-if="liquidity === 'maturity'" class="story-field-box">
+                    <label>Data de Vencimento</label>
+                    <input type="date" v-model="maturityDate" class="story-text-input" />
+                </div>
+
+                <div class="pocket-choice-row">
+                    <button
+                        type="button"
+                        class="pocket-card"
+                        :class="{ active: !composesBalance }"
+                        @click="composesBalance = false"
+                    >
+                        <PhLockKey size="16" weight="duotone" />
+                        <div>
+                            <strong>Reserva Isolada</strong>
+                            <span>Fora do saldo do mês</span>
+                        </div>
+                    </button>
+
+                    <button
+                        type="button"
+                        class="pocket-card emerald"
+                        :class="{ active: composesBalance }"
+                        @click="composesBalance = true"
+                    >
+                        <PhVault size="16" weight="duotone" />
+                        <div>
+                            <strong>Giro do Mês</strong>
+                            <span>Soma ao saldo na Home</span>
+                        </div>
+                    </button>
+                </div>
+
+                <div class="edit-direct-footer">
+                    <button type="button" class="story-nav-btn prev" @click="$emit('close')">
+                        Cancelar
+                    </button>
+                    <button type="submit" class="story-nav-btn finish">
+                        <PhCheck size="16" weight="bold" />
+                        <span>Salvar alterações</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+
+        <!-- MODO CRIAÇÃO GUIADA (CARROSSEL STORIES DE 4 ETAPAS) -->
+        <div
+            v-else
             class="story-card"
             :style="{ '--story-accent': brandAccentColor }"
             @touchstart="onTouchStart"
@@ -1174,11 +1383,103 @@ const handleSave = async () => {
     transform: translateX(28px);
 }
 
+/* MODO EDIÇÃO DIRETA (TELA ÚNICA) */
+.edit-direct-card {
+    --story-accent: #6366F1;
+    position: relative;
+    overflow: hidden;
+    background: var(--bg-card);
+    border: 1px solid color-mix(in srgb, var(--story-accent) 40%, var(--border-color));
+    border-radius: 22px;
+    width: 100%;
+    max-width: 540px;
+    max-height: 92dvh;
+    padding: 1.25rem 1.45rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+}
+
+.edit-direct-body {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    overflow-y: auto;
+    padding-right: 2px;
+}
+
+.edit-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+}
+
+.edit-section-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    padding: 0.85rem;
+    border-radius: 14px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-color);
+}
+
+.edit-section-label {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+}
+
+.edit-rate-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.edit-rate-input-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.edit-rate-input {
+    max-width: 130px;
+    font-weight: 700;
+    font-feature-settings: "tnum";
+}
+
+.edit-rate-unit {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.edit-presets {
+    justify-content: flex-start;
+}
+
+.edit-direct-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.65rem;
+    padding-top: 0.75rem;
+    margin-top: 0.25rem;
+    border-top: 1px solid var(--border-color);
+}
+
 @media (max-width: 520px) {
-    .story-card {
+    .story-card,
+    .edit-direct-card {
         padding: 1rem;
+    }
+    .story-card {
         min-height: 500px;
     }
+    .edit-grid-2,
     .products-visual-grid,
     .liquidity-story-row,
     .pocket-choice-row {

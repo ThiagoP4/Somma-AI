@@ -122,20 +122,26 @@
 
     const acceptSuggestedBalance = async (piggy: Piggybank) => {
         const res = await piggybankStore.applyEstimatedYield(piggy.id_piggybank, 'net', true);
+        const taxNote = res?.taxAutoAdjusted
+            ? ` (IR ajustado automaticamente para ${res.newEffectiveTaxPct}%)`
+            : '';
         if (res?.proventoSync) {
             showAlert(
-                `Confirmado! +${formatCurrency(res.gain)} somados em "${res.proventoSync.title}" nas Entradas do mês.`,
+                `Confirmado! +${formatCurrency(res.gain)} registrados no histórico e consolidados em "${res.proventoSync.title}"${taxNote}.`,
                 'success'
             );
         } else {
-            showAlert('Saldo confirmado com sucesso!', 'success');
+            showAlert(`Saldo confirmado com sucesso!${taxNote}`, 'success');
         }
     };
 
     const startReconcile = (piggy: Piggybank) => {
         reconcilingId.value = piggy.id_piggybank;
-        // Mantém exatamente o saldo atual real (nunca sugere nem soma estimativa sozinho)
-        reconcileInputAmount.value = Number(piggy.current_amount || 0);
+        // Pré-preenche com o valor estimado do dia (ex: 101 em vez de 100) para facilitar o ajuste fino dos centavos
+        const suggestion = getPendingSuggestion(piggy);
+        reconcileInputAmount.value = suggestion
+            ? suggestion.expectedBalance
+            : Number(piggy.current_amount || 0);
         syncToMonthlyProventos.value = true;
     };
 
@@ -339,21 +345,34 @@
         }
     }));
 
-    // Curva de Projeção de 12 Meses para a Aplicação Selecionada
+    // Curva de Projeção de 12 Meses para a Aplicação Selecionada (respeitando a queda regressiva do IR nos degraus de 180/360/720d)
     const selectedProjectionData = computed(() => {
         const piggy = selectedPiggybank.value;
         if (!piggy) return { labels: [] as string[], values: [] as number[], finalAmount: 0, gain12m: 0 };
         const base = Number(piggy.current_amount || 0);
         const dailyRate = piggybankStore.getDailyBusinessYieldRate(piggy);
-        const irPct = piggybankStore.getEstimatedIrRatePct(piggy);
-        const netMonthlyRate = (Math.pow(1 + dailyRate, 21) - 1) * (1 - irPct / 100);
+        const grossMonthlyRate = Math.pow(1 + dailyRate, 21) - 1;
+        const currentIrPct = piggybankStore.getEstimatedIrRatePct(piggy);
+        const currentStatutoryPct = piggybankStore.getStatutoryIrRatePct(piggy, 0);
 
         const labels: string[] = [];
         const values: number[] = [];
+        let running = base;
+
         for (let m = 0; m <= 12; m++) {
             labels.push(m === 0 ? 'Hoje' : `+${m}m`);
-            const val = base * Math.pow(1 + Math.max(0, netMonthlyRate), m);
-            values.push(Math.round(val * 100) / 100);
+            if (m === 0) {
+                values.push(Math.round(running * 100) / 100);
+                continue;
+            }
+            const futureStatutoryPct = piggybankStore.getStatutoryIrRatePct(piggy, m * 30);
+            // Se o futuro mês cruzar um degrau menor da tabela regressiva (ou sair do IOF), aplica a alíquota menor
+            const monthIrPct = futureStatutoryPct < currentStatutoryPct
+                ? Math.min(currentIrPct, futureStatutoryPct)
+                : (m >= 1 && currentIrPct > 24 ? futureStatutoryPct : currentIrPct);
+            const netMonthlyRate = Math.max(0, grossMonthlyRate * (1 - monthIrPct / 100));
+            running = running * (1 + netMonthlyRate);
+            values.push(Math.round(running * 100) / 100);
         }
         const finalAmount = values[values.length - 1] ?? base;
         return {
@@ -557,17 +576,31 @@
                         <div class="wd-actions">
                             <button
                                 type="button"
-                                class="icon-btn sync-btn"
-                                title="Ajustar saldo manualmente"
-                                @click="reconcilingId = reconcilingId === selectedPiggybank.id_piggybank ? null : selectedPiggybank.id_piggybank; if (reconcilingId) startReconcile(selectedPiggybank)"
+                                class="wd-action-btn sync-btn"
+                                :class="{ active: reconcilingId === selectedPiggybank.id_piggybank }"
+                                title="Atualizar saldo real do banco"
+                                @click="reconcilingId === selectedPiggybank.id_piggybank ? (reconcilingId = null) : startReconcile(selectedPiggybank)"
                             >
-                                <PhArrowsClockwise size="17" />
+                                <PhArrowsClockwise size="15" weight="bold" />
+                                <span>Atualizar</span>
                             </button>
-                            <button type="button" class="icon-btn edit-btn" @click="openEditModal(selectedPiggybank)" title="Editar">
-                                <PhPencilSimple size="17" />
+                            <button
+                                type="button"
+                                class="wd-action-btn edit-btn"
+                                @click="openEditModal(selectedPiggybank)"
+                                title="Editar aplicação"
+                            >
+                                <PhPencilSimple size="15" weight="bold" />
+                                <span>Editar</span>
                             </button>
-                            <button type="button" class="icon-btn delete-btn" @click="handleDelete(selectedPiggybank.id_piggybank)" title="Excluir">
-                                <PhTrash size="17" />
+                            <button
+                                type="button"
+                                class="wd-action-btn delete-btn"
+                                @click="handleDelete(selectedPiggybank.id_piggybank)"
+                                title="Excluir aplicação"
+                            >
+                                <PhTrash size="15" weight="bold" />
+                                <span>Excluir</span>
                             </button>
                         </div>
                     </header>
@@ -652,7 +685,12 @@
 
                             <!-- Ajuste manual do saldo -->
                             <div v-if="reconcilingId === selectedPiggybank.id_piggybank" class="reconcile-inline-box">
-                                <label>Saldo atual no app do banco:</label>
+                                <div class="reconcile-label-row">
+                                    <label>Saldo atual no app do banco:</label>
+                                    <span v-if="getPendingSuggestion(selectedPiggybank)" class="reconcile-hint">
+                                        Antes: {{ formatCurrency(selectedPiggybank.current_amount) }} • Est.: {{ formatCurrency(getPendingSuggestion(selectedPiggybank)!.expectedBalance) }}
+                                    </span>
+                                </div>
                                 <div class="reconcile-input-row">
                                     <input
                                         type="number"
@@ -1271,40 +1309,75 @@
     .wd-actions {
         display: flex;
         align-items: center;
-        gap: 4px;
+        gap: 0.45rem;
         flex-shrink: 0;
+        flex-wrap: wrap;
     }
 
-    .icon-btn {
-        background: transparent;
-        border: 1px solid transparent;
-        color: var(--text-muted);
-        width: 32px;
-        height: 32px;
-        border-radius: 8px;
-        display: flex;
+    .wd-action-btn {
+        display: inline-flex;
         align-items: center;
-        justify-content: center;
-        cursor: pointer;
-        transition: all 0.15s ease;
-    }
-
-    .icon-btn:hover {
+        gap: 6px;
+        height: 34px;
+        padding: 0 0.78rem;
+        border-radius: 10px;
+        border: 1px solid var(--border-color);
         background: var(--bg-elevated);
-        border-color: var(--border-color);
         color: var(--text-primary);
+        font-family: inherit;
+        font-size: 0.78rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.16s ease;
     }
 
-    .icon-btn.sync-btn:hover {
+    .wd-action-btn:hover {
+        border-color: rgba(148, 163, 184, 0.35);
+        background: var(--bg-card);
+        transform: translateY(-1px);
+    }
+
+    .wd-action-btn.sync-btn {
         color: var(--success-text);
-        background: var(--success-bg);
-        border-color: transparent;
+        background: rgba(16, 185, 129, 0.1);
+        border-color: rgba(16, 185, 129, 0.28);
     }
 
-    .icon-btn.delete-btn:hover {
+    .wd-action-btn.sync-btn:hover,
+    .wd-action-btn.sync-btn.active {
+        background: rgba(16, 185, 129, 0.18);
+        border-color: rgba(16, 185, 129, 0.5);
+    }
+
+    .wd-action-btn.edit-btn:hover {
+        color: var(--primary-color);
+        border-color: rgba(99, 102, 241, 0.4);
+        background: var(--primary-subtle);
+    }
+
+    .wd-action-btn.delete-btn {
         color: var(--danger-color);
-        background: var(--danger-bg);
-        border-color: transparent;
+        background: rgba(239, 68, 68, 0.08);
+        border-color: rgba(239, 68, 68, 0.22);
+    }
+
+    .wd-action-btn.delete-btn:hover {
+        background: rgba(239, 68, 68, 0.16);
+        border-color: rgba(239, 68, 68, 0.45);
+    }
+
+    .reconcile-label-row {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+    }
+
+    .reconcile-hint {
+        font-size: 0.72rem;
+        color: var(--text-muted);
+        font-feature-settings: "tnum";
     }
 
     /* --- Bento Interno 2 Colunas (Simetria 100% Base-a-Base) --- */

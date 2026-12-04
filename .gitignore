@@ -25,8 +25,9 @@ logs
 .vscode/
 .idea/
 
-# Supabase (Arquivos locais gerados)
+# Supabase (Arquivos locais gerados e migrations privadas)
 supabase/.temp/
+supabase/migrations/
 
 # Pastas antigas ou ignoradas
 exc/

@@ -233,28 +233,101 @@ export const usePiggybankStore = defineStore('piggybank', () => {
         return piggy.effective_tax_rate !== undefined && piggy.effective_tax_rate !== null && !Number.isNaN(Number(piggy.effective_tax_rate));
     };
 
-    // Retorna a alíquota efetiva calibrada (se já aprendida) ou a Tabela Regressiva de IR (22.5% -> 20% -> 17.5% -> 15%), ou 0% se LCI/LCA
-    const getEstimatedIrRatePct = (piggy: Piggybank): number => {
-        if (isTaxExemptProduct(piggy)) return 0;
-        if (hasCalibratedTaxRate(piggy)) {
-            const calibrated = Number(piggy.effective_tax_rate);
-            return Math.min(95, Math.max(0, calibrated));
-        }
+    const getLocalDateStr = (dt: Date = new Date()): string => {
+        const pad = (n: number) => String(n).padStart(2, '0');
+        return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+    };
+
+    const getPiggybankDaysOld = (piggy: Piggybank): number => {
         const createdStr = (piggy.created_at || '').slice(0, 10);
-        if (!createdStr) return 22.5;
+        if (!createdStr) return 0;
         const createdTime = new Date(`${createdStr}T12:00:00`).getTime();
-        if (Number.isNaN(createdTime)) return 22.5;
-        const daysOld = Math.max(0, Math.floor((Date.now() - createdTime) / (1000 * 60 * 60 * 24)));
+        if (Number.isNaN(createdTime)) return 0;
+        return Math.max(0, Math.floor((Date.now() - createdTime) / (1000 * 60 * 60 * 24)));
+    };
+
+    // Tabela Regressiva oficial de IR de Renda Fixa no Brasil (22.5% -> 20% -> 17.5% -> 15%)
+    const getStatutoryIrRatePct = (piggy: Piggybank, extraDays = 0): number => {
+        if (isTaxExemptProduct(piggy)) return 0;
+        const daysOld = getPiggybankDaysOld(piggy) + Math.max(0, extraDays);
         if (daysOld <= 180) return 22.5;
         if (daysOld <= 360) return 20.0;
         if (daysOld <= 720) return 17.5;
         return 15.0;
     };
 
+    // Diagnostica a faixa atual de IR/IOF e detecta quando uma alíquota calibrada antiga (ex: com IOF nos primeiros 30 dias
+    // ou antes de cruzar 180/360/720 dias) ficou acima do degrau legal atual, destravando automaticamente.
+    const getTaxBracketInfo = (piggy: Piggybank) => {
+        const isExempt = isTaxExemptProduct(piggy);
+        const daysOld = getPiggybankDaysOld(piggy);
+        const statutoryPct = getStatutoryIrRatePct(piggy);
+        const inIofWindow = !isExempt && daysOld > 0 && daysOld <= 30;
+
+        if (isExempt) {
+            return {
+                effectivePct: 0,
+                statutoryPct: 0,
+                daysOld,
+                inIofWindow: false,
+                autoAdjustedFromCalibrated: false,
+                reason: 'isento' as const
+            };
+        }
+
+        if (hasCalibratedTaxRate(piggy)) {
+            const calibrated = Math.min(95, Math.max(0, Number(piggy.effective_tax_rate)));
+            // Se já passou da janela de 30 dias de IOF e a taxa calibrada ainda carrega IOF (> 24%)
+            if (daysOld > 30 && calibrated > 24) {
+                return {
+                    effectivePct: statutoryPct,
+                    statutoryPct,
+                    daysOld,
+                    inIofWindow: false,
+                    autoAdjustedFromCalibrated: true,
+                    reason: 'iof-ended' as const
+                };
+            }
+            // Se cruzou degrau da tabela regressiva (180/360/720 dias) e a taxa calibrada ficou presa no degrau anterior
+            if (daysOld > 180 && calibrated > statutoryPct + 1.5) {
+                return {
+                    effectivePct: statutoryPct,
+                    statutoryPct,
+                    daysOld,
+                    inIofWindow: false,
+                    autoAdjustedFromCalibrated: true,
+                    reason: 'ir-step-down' as const
+                };
+            }
+            return {
+                effectivePct: calibrated,
+                statutoryPct,
+                daysOld,
+                inIofWindow,
+                autoAdjustedFromCalibrated: false,
+                reason: 'calibrated' as const
+            };
+        }
+
+        return {
+            effectivePct: statutoryPct,
+            statutoryPct,
+            daysOld,
+            inIofWindow,
+            autoAdjustedFromCalibrated: false,
+            reason: 'statutory' as const
+        };
+    };
+
+    // Retorna a alíquota efetiva (calibrada com proteção anti-congelamento pós-IOF/IR) ou a Tabela Regressiva, ou 0% se LCI/LCA
+    const getEstimatedIrRatePct = (piggy: Piggybank): number => {
+        return getTaxBracketInfo(piggy).effectivePct;
+    };
+
     // Simula a capitalização bancária dia útil por dia útil com quantização de centavos (2 casas decimais por madrugada),
     // reproduzindo exatamente o motor contábil de Nubank / Mercado Pago / Inter sem alterar o saldo real sozinho
     const getPendingYieldEstimate = (piggy: Piggybank) => {
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayStr = getLocalDateStr();
         const currentAmt = Number(piggy.current_amount || 0);
         const idx = piggy.indexer || 'CDI';
         const isExempt = isTaxExemptProduct(piggy);
@@ -412,10 +485,93 @@ export const usePiggybankStore = defineStore('piggybank', () => {
         return entries;
     };
 
-    // Upsert automático na aba Registros -> Entradas (fin_income) sob a categoria "Proventos" do mês atual
-    const upsertMonthlyProventoIncome = async (piggy: Piggybank, gainAmount: number) => {
+    // Registra um evento IMUTÁVEL (append-only) no histórico de rendimentos (fin_yield)
+    // Nunca sobrescreve dias anteriores. Retorna o total líquido acumulado do mês atual no ledger (ou null se a tabela ainda não existir).
+    const recordYieldHistoryEntry = async (params: {
+        piggy: Piggybank;
+        previousBalance: number;
+        newBalance: number;
+        grossYield: number;
+        netYield: number;
+        effectiveTaxRate: number | null;
+        source: 'estimated' | 'reconciled';
+        referenceDate?: string;
+    }): Promise<{ recorded: boolean; monthNetTotalFromLedger: number | null }> => {
+        const cleanNet = Math.round(Number(params.netYield) * 100) / 100;
+        const cleanGross = Math.round(Number(params.grossYield) * 100) / 100;
+        if (cleanNet < 0.01 && cleanGross < 0.01) {
+            return { recorded: false, monthNetTotalFromLedger: null };
+        }
+
+        try {
+            if (!profileStore.userId) await profileStore.fetchProfileData();
+            const userId = profileStore.userId;
+            if (!userId) return { recorded: false, monthNetTotalFromLedger: null };
+
+            const now = new Date();
+            const refDate = params.referenceDate || getLocalDateStr(now);
+            const { error: insertErr } = await supabase
+                .from('fin_yield')
+                .insert({
+                    user_id: userId,
+                    piggybank_id: params.piggy.id_piggybank,
+                    reference_date: refDate,
+                    previous_balance: Math.round(Number(params.previousBalance) * 100) / 100,
+                    new_balance: Math.round(Number(params.newBalance) * 100) / 100,
+                    gross_yield: Math.max(0, cleanGross),
+                    net_yield: Math.max(0, cleanNet),
+                    effective_tax_rate: params.effectiveTaxRate !== null && !Number.isNaN(Number(params.effectiveTaxRate))
+                        ? Math.round(Number(params.effectiveTaxRate) * 100) / 100
+                        : null,
+                    cdi_rate_pct: Number(marketRates.value.cdiAnnualPct || 0),
+                    source: params.source
+                });
+
+            if (insertErr) {
+                console.warn('[PiggybankStore] Tabela fin_yield indisponível (rode a migration SQL):', insertErr.message);
+                return { recorded: false, monthNetTotalFromLedger: null };
+            }
+
+            // Soma o histórico imutável do mês atual para derivar a projeção mensal limpa em fin_income
+            const year = now.getFullYear();
+            const monthIndex = now.getMonth();
+            const pad = (n: number) => String(n).padStart(2, '0');
+            const firstDayOfMonth = `${year}-${pad(monthIndex + 1)}-01`;
+            const nextMonthDate = new Date(year, monthIndex + 1, 1);
+            const firstDayOfNextMonth = `${nextMonthDate.getFullYear()}-${pad(nextMonthDate.getMonth() + 1)}-01`;
+
+            const { data: monthRows, error: sumErr } = await supabase
+                .from('fin_yield')
+                .select('net_yield')
+                .eq('user_id', userId)
+                .eq('piggybank_id', params.piggy.id_piggybank)
+                .gte('reference_date', firstDayOfMonth)
+                .lt('reference_date', firstDayOfNextMonth);
+
+            if (sumErr || !monthRows) {
+                return { recorded: true, monthNetTotalFromLedger: null };
+            }
+
+            const total = Math.round(
+                monthRows.reduce((acc: number, row: any) => acc + Number(row.net_yield || 0), 0) * 100
+            ) / 100;
+
+            return { recorded: true, monthNetTotalFromLedger: total };
+        } catch (err) {
+            console.warn('[PiggybankStore] Falha ao gravar histórico em fin_yield:', err);
+            return { recorded: false, monthNetTotalFromLedger: null };
+        }
+    };
+
+    // Projeção mensal limpa na aba Registros -> Entradas (fin_income) sob a categoria "Proventos" do mês atual.
+    // Mantém 1 linha consolidada por caixinha/mês (derivada do ledger de histórico quando disponível, corrigindo duplicações por fuso/timestamp).
+    const upsertMonthlyProventoIncome = async (
+        piggy: Piggybank,
+        gainAmount: number,
+        ledgerMonthTotal?: number | null
+    ) => {
         const cleanGain = Math.round(Number(gainAmount) * 100) / 100;
-        if (cleanGain < 0.01) return null;
+        if (cleanGain < 0.01 && (!ledgerMonthTotal || ledgerMonthTotal < 0.01)) return null;
 
         try {
             if (!profileStore.userId) await profileStore.fetchProfileData();
@@ -451,52 +607,83 @@ export const usePiggybankStore = defineStore('piggybank', () => {
             const categoryId = proventosCat?.idCategory || null;
             const now = new Date();
             const year = now.getFullYear();
-            const month = String(now.getMonth() + 1).padStart(2, '0');
-            const todayStr = now.toISOString().slice(0, 10);
-            const firstDayOfMonth = `${year}-${month}-01`;
-            const lastDayOfMonth = `${year}-${month}-${String(new Date(year, now.getMonth() + 1, 0).getDate()).padStart(2, '0')}`;
+            const monthIndex = now.getMonth();
+            const pad = (n: number) => String(n).padStart(2, '0');
+            const todayStr = getLocalDateStr(now);
+            const firstDayOfMonth = `${year}-${pad(monthIndex + 1)}-01`;
+            const nextMonthDate = new Date(year, monthIndex + 1, 1);
+            const firstDayOfNextMonth = `${nextMonthDate.getFullYear()}-${pad(nextMonthDate.getMonth() + 1)}-01`;
 
             const entryTitle = `Rendimento • ${piggy.title}`;
+            const normalizeTitle = (s: string) =>
+                String(s || '')
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .replace(/\s+/g, ' ')
+                    .trim()
+                    .toLowerCase();
 
-            // 2. Verifica se já existe uma entrada de Proventos para esta conta/caixinha no mês atual
+            // 2. Busca entradas do mês atual usando intervalo [1º dia do mês, 1º dia do próximo mês) — seguro para date e timestamp!
             const { data: existingIncomes } = await supabase
                 .from('fin_income')
                 .select('*')
                 .eq('user_id', userId)
                 .gte('date', firstDayOfMonth)
-                .lte('date', lastDayOfMonth);
+                .lt('date', firstDayOfNextMonth)
+                .order('idIncome', { ascending: false });
 
-            const normalizedTarget = entryTitle.trim().toLowerCase();
-            const existing = (existingIncomes || []).find((inc: any) =>
-                String(inc.title || '').trim().toLowerCase() === normalizedTarget
+            const normalizedTarget = normalizeTitle(entryTitle);
+            const matches = (existingIncomes || []).filter((inc: any) =>
+                normalizeTitle(inc.title) === normalizedTarget
             );
 
-            if (existing) {
-                const newMonthTotal = Math.round((Number(existing.value || 0) + cleanGain) * 100) / 100;
+            const primaryExisting = matches[0];
+
+            if (primaryExisting) {
+                // Se o ledger já tem a soma exata do mês, usa ela (mas nunca menor que o já acumulado antes da migração)
+                const existingSum = Math.round(
+                    matches.reduce((acc: number, row: any) => acc + Number(row.value || 0), 0) * 100
+                ) / 100;
+                const incrementedTotal = Math.round((existingSum + cleanGain) * 100) / 100;
+                const newMonthTotal = ledgerMonthTotal && ledgerMonthTotal > 0
+                    ? Math.max(ledgerMonthTotal, Math.round((Number(primaryExisting.value || 0) + cleanGain) * 100) / 100)
+                    : incrementedTotal;
+
                 const { error } = await supabase
                     .from('fin_income')
                     .update({
+                        title: entryTitle,
                         value: newMonthTotal,
                         date: todayStr,
                         ...(categoryId ? { categoryId } : {})
                     })
-                    .eq('idIncome', existing.idIncome);
+                    .eq('idIncome', primaryExisting.idIncome);
 
                 if (error) throw error;
+
+                // Se havia linhas duplicadas antigas do mesmo mês (antes da correção), limpa para manter 1 consolidado por mês
+                if (matches.length > 1) {
+                    const dupIds = matches.slice(1).map((m: any) => m.idIncome).filter(Boolean);
+                    if (dupIds.length > 0) {
+                        await supabase.from('fin_income').delete().in('idIncome', dupIds);
+                    }
+                }
+
                 return { action: 'updated' as const, title: entryTitle, totalMonthValue: newMonthTotal };
             } else {
+                const initialMonthValue = ledgerMonthTotal && ledgerMonthTotal > 0 ? ledgerMonthTotal : cleanGain;
                 const { error } = await supabase
                     .from('fin_income')
                     .insert({
                         title: entryTitle,
-                        value: cleanGain,
+                        value: initialMonthValue,
                         categoryId,
                         date: todayStr,
                         user_id: userId
                     });
 
                 if (error) throw error;
-                return { action: 'created' as const, title: entryTitle, totalMonthValue: cleanGain };
+                return { action: 'created' as const, title: entryTitle, totalMonthValue: initialMonthValue };
             }
         } catch (err) {
             console.error('[PiggybankStore] Falha ao sincronizar Proventos em fin_income:', err);
@@ -504,7 +691,7 @@ export const usePiggybankStore = defineStore('piggybank', () => {
         }
     };
 
-    // Ação de 1 Clique: Incorpora a estimativa líquida (ou bruta) ao saldo real e opcionalmente lança nos Proventos do mês
+    // Ação de 1 Clique: Incorpora a estimativa líquida (ou bruta) ao saldo real, grava histórico imutável e atualiza o consolidado mensal
     const applyEstimatedYield = async (
         id_piggybank: string,
         mode: 'net' | 'gross' = 'net',
@@ -513,29 +700,61 @@ export const usePiggybankStore = defineStore('piggybank', () => {
         const piggy = piggybanks.value.find(p => p.id_piggybank === id_piggybank);
         if (!piggy) return null;
 
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayStr = getLocalDateStr();
         const estimate = getPendingYieldEstimate(piggy);
+        const taxInfo = getTaxBracketInfo(piggy);
         const gainToApply = mode === 'net' ? estimate.netGain : estimate.grossGain;
         if (gainToApply <= 0) {
             await updatePiggybank(id_piggybank, { last_yield_date: todayStr });
-            return { gain: 0, proventoSync: null };
+            return { gain: 0, proventoSync: null, taxAutoAdjusted: false };
         }
 
-        const newAmount = Math.round((Number(piggy.current_amount) + gainToApply) * 100) / 100;
+        const prevAmount = Number(piggy.current_amount);
+        const newAmount = Math.round((prevAmount + gainToApply) * 100) / 100;
         const totalEarned = Math.round(((Number(piggy.total_yield_earned) || 0) + gainToApply) * 100) / 100;
 
-        await updatePiggybank(id_piggybank, {
+        const updatePayload: Partial<Piggybank> = {
             current_amount: newAmount,
             last_yield_date: todayStr,
             total_yield_earned: totalEarned
-        });
+        };
 
-        let proventoSync = null;
-        if (syncToProventos) {
-            proventoSync = await upsertMonthlyProventoIncome(piggy, gainToApply);
+        // Se a faixa de IR caiu ou a janela de 30 dias do IOF acabou, atualiza a alíquota calibrada automaticamente
+        if (taxInfo.autoAdjustedFromCalibrated) {
+            updatePayload.effective_tax_rate = taxInfo.statutoryPct;
         }
 
-        return { gain: gainToApply, proventoSync };
+        await updatePiggybank(id_piggybank, updatePayload);
+
+        // 1. Grava no ledger imutável (modelo de histórico)
+        const historyRes = await recordYieldHistoryEntry({
+            piggy,
+            previousBalance: prevAmount,
+            newBalance: newAmount,
+            grossYield: estimate.grossGain,
+            netYield: gainToApply,
+            effectiveTaxRate: taxInfo.effectivePct,
+            source: 'estimated',
+            referenceDate: todayStr
+        });
+
+        // 2. Atualiza a projeção mensal limpa em fin_income (1 linha por caixinha/mês)
+        let proventoSync = null;
+        if (syncToProventos) {
+            proventoSync = await upsertMonthlyProventoIncome(
+                piggy,
+                gainToApply,
+                historyRes.monthNetTotalFromLedger
+            );
+        }
+
+        return {
+            gain: gainToApply,
+            proventoSync,
+            historyRecorded: historyRes.recorded,
+            taxAutoAdjusted: taxInfo.autoAdjustedFromCalibrated,
+            newEffectiveTaxPct: taxInfo.effectivePct
+        };
     };
 
     // Conciliação Inteligente com Filtro de Kalman Adaptativo 1D + Detector de Aporte/Resgate Invisível:
@@ -552,8 +771,10 @@ export const usePiggybankStore = defineStore('piggybank', () => {
         const piggy = piggybanks.value.find(p => p.id_piggybank === id_piggybank);
         if (!piggy) return null;
 
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayStr = getLocalDateStr();
+        const prevAmount = Number(piggy.current_amount || 0);
         const cleanBalance = Math.round(Math.max(0, Number(exactBankBalance)) * 100) / 100;
+        const pendingEstimate = getPendingYieldEstimate(piggy);
         const analysis = analyzeBalanceReconciliation(piggy, cleanBalance);
         const organicYield = analysis.organicYieldBrl;
 
@@ -615,9 +836,32 @@ export const usePiggybankStore = defineStore('piggybank', () => {
 
         await updatePiggybank(id_piggybank, payload);
 
+        // 1. Grava o evento imutável de rendimento no ledger de histórico (fin_yield)
+        let historyRes: { recorded: boolean; monthNetTotalFromLedger: number | null } = {
+            recorded: false,
+            monthNetTotalFromLedger: null
+        };
+        if (organicYield >= 0.01) {
+            historyRes = await recordYieldHistoryEntry({
+                piggy,
+                previousBalance: prevAmount,
+                newBalance: cleanBalance,
+                grossYield: pendingEstimate.grossGain > 0 ? pendingEstimate.grossGain : organicYield,
+                netYield: organicYield,
+                effectiveTaxRate: newEffectiveTaxRate ?? getEstimatedIrRatePct(piggy),
+                source: 'reconciled',
+                referenceDate: todayStr
+            });
+        }
+
+        // 2. Atualiza a projeção mensal consolidada na fin_income (1 linha por caixinha/mês)
         let proventoSync = null;
         if (syncToProventos && organicYield >= 0.01) {
-            proventoSync = await upsertMonthlyProventoIncome(piggy, organicYield);
+            proventoSync = await upsertMonthlyProventoIncome(
+                piggy,
+                organicYield,
+                historyRes.monthNetTotalFromLedger
+            );
         }
 
         return {
@@ -627,6 +871,7 @@ export const usePiggybankStore = defineStore('piggybank', () => {
             reconciliationKind: analysis.kind,
             calibratedTaxPct: newEffectiveTaxRate,
             calibrationSource,
+            historyRecorded: historyRes.recorded,
             proventoSync
         };
     };
@@ -993,6 +1238,8 @@ export const usePiggybankStore = defineStore('piggybank', () => {
         getDailyBusinessYieldRate,
         isTaxExemptProduct,
         hasCalibratedTaxRate,
+        getStatutoryIrRatePct,
+        getTaxBracketInfo,
         getEstimatedIrRatePct,
         getPendingYieldEstimate,
         getRecentDailyYieldTimeline,
