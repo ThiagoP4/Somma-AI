@@ -420,7 +420,7 @@
 
         <!-- Modal de Nova Despesa Compartilhada -->
         <Teleport to="body">
-            <div v-if="isAddExpenseOpen" class="modal-overlay" @click.self="isAddExpenseOpen = false">
+            <div v-if="isAddExpenseOpen" class="modal-overlay" @mousedown.self="isAddExpenseOpen = false">
                 <div class="modal-content">
                     <div class="modal-header">
                         <h3>Novo Gasto Conjunto</h3>

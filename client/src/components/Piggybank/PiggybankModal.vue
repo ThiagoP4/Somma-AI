@@ -213,7 +213,7 @@ const handleSave = async () => {
 </script>
 
 <template>
-    <div class="story-overlay" @click.self="$emit('close')">
+    <div class="story-overlay" @mousedown.self="$emit('close')">
         <!-- MODO EDIÇÃO DIRETA (TELA ÚNICA — SEM REFAZER OS 4 PASSOS) -->
         <div
             v-if="isEditing"

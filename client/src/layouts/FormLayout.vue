@@ -12,7 +12,7 @@ const goBack = () => emit('close');
 
 <template>
     <Teleport to="body">
-  <div class="modal-overlay" @click.self="goBack">
+  <div class="modal-overlay" @mousedown.self="goBack">
     <div class="form-card">
       
       <div class="card-header">

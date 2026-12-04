@@ -62,7 +62,7 @@ const handleTransaction = async () => {
 </script>
 
 <template>
-    <div class="modal-overlay" @click.self="$emit('close')">
+    <div class="modal-overlay" @mousedown.self="$emit('close')">
         <div class="modal-content">
             <div class="modal-header">
                 <h3>{{ type === 'deposit' ? 'Aportar' : 'Resgatar' }} — {{ piggybank.title }}</h3>

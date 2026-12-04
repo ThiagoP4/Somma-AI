@@ -551,7 +551,7 @@
         <!-- OVERLAY 3D INTERATIVO DO CARTÃO (SHOWCASE & FLIP 180º) -->
         <Teleport to="body">
             <Transition name="card-stage">
-                <div v-if="activeCard3D" class="card-3d-backdrop" @click.self="closeCardShowcase">
+                <div v-if="activeCard3D" class="card-3d-backdrop" @mousedown.self="closeCardShowcase">
                     <div class="card-3d-stage">
                         <div class="stage-top-hint">
                             <span>Clique no cartão para girar 180° (Frente / Verso)</span>

@@ -1,6 +1,6 @@
 <template>
     <Teleport to="body">
-        <div v-if="isOpen" class="modal-overlay" @click.self="cancel">
+        <div v-if="isOpen" class="modal-overlay" @mousedown.self="cancel">
             <div class="modal-content">
                 <div class="modal-icon-wrapper">
                     <slot name="icon">

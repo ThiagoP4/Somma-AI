@@ -110,9 +110,12 @@
     const formatCurrency = (val: number) =>
         new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0);
 
-    watch(depositToPiggybank, (enabled) => {
-        if (enabled && !selectedPiggybankId.value && piggybankStore.piggybanks.length > 0) {
-            selectedPiggybankId.value = piggybankStore.piggybanks[0]!.id_piggybank;
+    watch(depositToPiggybank, async (enabled) => {
+        if (enabled) {
+            await piggybankStore.fetchPiggybanks();
+            if (!selectedPiggybankId.value && piggybankStore.piggybanks.length > 0) {
+                selectedPiggybankId.value = piggybankStore.piggybanks[0]!.id_piggybank;
+            }
         }
     });
 
@@ -161,9 +164,7 @@
         if (profileStore.myCards.length === 0) {
             await profileStore.fetchProfileData();
         }
-        if (piggybankStore.piggybanks.length === 0) {
-            await piggybankStore.fetchPiggybanks();
-        }
+        await piggybankStore.fetchPiggybanks();
 
         if (props.transactionData) {
             description.value = props.transactionData.title?.replace(/\s*\(\d+\/\d+x\)$/, '') || '';
@@ -748,7 +749,7 @@
                             <PhCaretDown size="14" weight="bold" class="trigger-caret" />
                         </button>
 
-                        <div v-if="openDropdown === 'piggy'" class="tx-dropdown-menu">
+                        <div v-if="openDropdown === 'piggy'" class="tx-dropdown-menu open-up">
                             <button
                                 v-for="piggy in piggybankStore.piggybanks"
                                 :key="piggy.id_piggybank"
@@ -1100,6 +1101,11 @@
         display: flex;
         flex-direction: column;
         gap: 2px;
+    }
+
+    .tx-dropdown-menu.open-up {
+        top: auto;
+        bottom: calc(100% + 6px);
     }
 
     .tx-dropdown-group {

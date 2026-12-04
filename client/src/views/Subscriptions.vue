@@ -467,7 +467,7 @@
 
         <!-- Modal de Criar / Editar Assinatura -->
         <Teleport to="body">
-            <div v-if="isModalOpen" class="modal-overlay" @click.self="isModalOpen = false">
+            <div v-if="isModalOpen" class="modal-overlay" @mousedown.self="isModalOpen = false">
                 <div class="modal-content">
                     <div class="modal-header">
                         <div>

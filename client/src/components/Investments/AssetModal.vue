@@ -273,7 +273,7 @@ const handleSave = async () => {
 </script>
 
 <template>
-    <div class="story-overlay" @click.self="$emit('close')">
+    <div class="story-overlay" @mousedown.self="$emit('close')">
         <div
             class="story-card"
             :style="{ '--story-accent': currentClassMeta.color }"
