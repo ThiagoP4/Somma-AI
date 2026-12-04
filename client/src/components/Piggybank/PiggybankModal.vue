@@ -6,6 +6,7 @@ import {
 } from '@phosphor-icons/vue';
 import { usePiggybankStore, type Piggybank, type YieldIndexer, type LiquidityType } from '../../stores/usePiggybankStore';
 import { POPULAR_BANKS, getBankLogoUrl, getBankBrandColor, findBankFromText } from '../../utils/banks';
+import CustomSelect from '../ui/CustomSelect.vue';
 
 const props = defineProps<{
     piggybankToEdit?: Piggybank | null;
@@ -41,6 +42,15 @@ const productCards = [
 ];
 
 const cdiQuickPresets = [100, 102, 105, 110, 115, 120, 130, 140];
+
+const bankSelectOptions = computed(() => [
+    ...POPULAR_BANKS.map((b) => ({ value: b.name, label: b.name })),
+    { value: 'Outro Banco', label: 'Outro Banco' }
+]);
+
+const productSelectOptions = computed(() =>
+    productCards.map((p) => ({ value: p.id, label: p.label, meta: p.desc }))
+);
 
 onMounted(() => {
     if (props.piggybankToEdit) {
@@ -239,12 +249,11 @@ const handleSave = async () => {
                 <div class="edit-grid-2">
                     <div class="story-field-box">
                         <label>Instituição / Banco</label>
-                        <select v-model="selectedBank" class="story-text-input">
-                            <option v-for="bank in POPULAR_BANKS" :key="bank.id" :value="bank.name">
-                                {{ bank.name }}
-                            </option>
-                            <option value="Outro Banco">Outro Banco</option>
-                        </select>
+                        <CustomSelect
+                            v-model="selectedBank"
+                            :options="bankSelectOptions"
+                            placeholder="Selecione o banco..."
+                        />
                     </div>
 
                     <div class="story-field-box">
@@ -260,15 +269,12 @@ const handleSave = async () => {
 
                 <div class="story-field-box">
                     <label>Modalidade</label>
-                    <select
-                        :value="productType"
-                        @change="selectProductCard(($event.target as HTMLSelectElement).value)"
-                        class="story-text-input"
-                    >
-                        <option v-for="prod in productCards" :key="prod.id" :value="prod.id">
-                            {{ prod.label }} — {{ prod.desc }}
-                        </option>
-                    </select>
+                    <CustomSelect
+                        :model-value="productType"
+                        :options="productSelectOptions"
+                        placeholder="Selecione a modalidade..."
+                        @update:model-value="(val) => selectProductCard(String(val))"
+                    />
                 </div>
 
                 <div class="edit-section-box">

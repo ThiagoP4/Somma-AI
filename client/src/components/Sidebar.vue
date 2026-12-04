@@ -3,7 +3,7 @@
     import { 
         PhX, PhMoon, PhSun, PhHeart, 
         PhArrowsClockwise, PhGear, PhQuestion, PhInfo, PhSignOut,
-        PhHouse, PhFolders, PhTrendUp, PhSparkle, PhChartBar, PhDeviceMobile, PhDownloadSimple
+        PhHouse, PhListDashes, PhTrendUp, PhSparkle, PhChartBar, PhDeviceMobile, PhDownloadSimple
     } from '@phosphor-icons/vue';
     import { useRouter, useRoute } from 'vue-router';
     import { storeToRefs } from 'pinia';
@@ -71,10 +71,10 @@
 
     const primaryNav = [
         { icon: PhHouse, title: 'Visão Geral', route: '/' },
-        { icon: PhChartBar, title: 'Dashboard', route: '/dashboard' },
-        { icon: PhFolders, title: 'Registros', route: '/records' },
+        { icon: PhChartBar, title: 'Análises', route: '/dashboard' },
+        { icon: PhListDashes, title: 'Registros', route: '/records' },
         { icon: PhTrendUp, title: 'Investimentos', route: '/investments' },
-        { icon: PhSparkle, title: 'Copilot IA', route: '/copilot', badge: 'AI' },
+        { icon: PhSparkle, title: 'Copilot', route: '/copilot', isFeatured: true },
     ];
 
     const accountNav = [
@@ -141,11 +141,11 @@
                         <component
                             :is="item.icon"
                             size="18"
-                            :weight="isRouteActive(item.route) ? 'fill' : 'regular'"
+                            :weight="isRouteActive(item.route) ? 'fill' : (item.isFeatured ? 'duotone' : 'regular')"
                             class="nav-icon"
+                            :class="{ 'featured-icon': item.isFeatured }"
                         />
                         <span class="nav-label">{{ item.title }}</span>
-                        <span v-if="item.badge" class="item-badge">{{ item.badge }}</span>
                     </button>
                 </nav>
             </div>
@@ -172,34 +172,10 @@
                 </nav>
             </div>
 
-            <!-- Grupo 3: Suporte & Aparência -->
+            <!-- Grupo 3: Suporte -->
             <div class="nav-group">
-                <span class="group-label">Preferências</span>
+                <span class="group-label">Ajuda</span>
                 <nav class="nav-list">
-                    <!-- Seletor Segmentado de Tema (Claro / Escuro) -->
-                    <div class="theme-segment" role="group" aria-label="Tema de aparência">
-                        <button
-                            type="button"
-                            class="theme-seg-btn light"
-                            :class="{ active: !isDarkMode }"
-                            :aria-pressed="!isDarkMode"
-                            @click="setTheme(false)"
-                        >
-                            <PhSun size="15" :weight="!isDarkMode ? 'fill' : 'regular'" />
-                            <span>Claro</span>
-                        </button>
-                        <button
-                            type="button"
-                            class="theme-seg-btn dark"
-                            :class="{ active: isDarkMode }"
-                            :aria-pressed="isDarkMode"
-                            @click="setTheme(true)"
-                        >
-                            <PhMoon size="15" :weight="isDarkMode ? 'fill' : 'regular'" />
-                            <span>Escuro</span>
-                        </button>
-                    </div>
-
                     <button
                         v-for="item in supportNav"
                         :key="item.route"
@@ -211,6 +187,32 @@
                         <span class="nav-label">{{ item.title }}</span>
                     </button>
                 </nav>
+            </div>
+        </div>
+
+        <!-- Seletor de Tema no Rodapé (junto ao Perfil) -->
+        <div class="sidebar-theme-dock">
+            <div class="theme-segment" role="group" aria-label="Tema de aparência">
+                <button
+                    type="button"
+                    class="theme-seg-btn light"
+                    :class="{ active: !isDarkMode }"
+                    :aria-pressed="!isDarkMode"
+                    @click="setTheme(false)"
+                >
+                    <PhSun size="14" :weight="!isDarkMode ? 'fill' : 'regular'" />
+                    <span>Claro</span>
+                </button>
+                <button
+                    type="button"
+                    class="theme-seg-btn dark"
+                    :class="{ active: isDarkMode }"
+                    :aria-pressed="isDarkMode"
+                    @click="setTheme(true)"
+                >
+                    <PhMoon size="14" :weight="isDarkMode ? 'fill' : 'regular'" />
+                    <span>Escuro</span>
+                </button>
             </div>
         </div>
 
@@ -255,8 +257,9 @@
                     <span class="user-email">Ver meu perfil →</span>
                 </div>
             </div>
-            <button class="logout-icon-btn" @click="handleLogout" title="Sair da conta" aria-label="Sair da conta">
-                <PhSignOut size="18" />
+            <button class="logout-pill-btn" @click="handleLogout" title="Sair da conta" aria-label="Sair da conta">
+                <PhSignOut size="15" weight="bold" />
+                <span>Sair</span>
             </button>
         </div>
     </aside>
@@ -388,13 +391,40 @@
     }
 
     .group-label {
-        font-size: 0.68rem;
-        font-weight: 600;
+        font-size: 0.72rem;
+        font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.06em;
-        color: var(--text-muted);
+        color: var(--text-secondary);
         padding: 0 0.65rem;
-        margin-bottom: 0.15rem;
+        margin-bottom: 0.2rem;
+    }
+
+    .featured-icon {
+        color: var(--primary-color) !important;
+    }
+
+    .logout-pill-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 0.42rem 0.65rem;
+        border-radius: 8px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-elevated);
+        color: var(--text-secondary);
+        font-family: inherit;
+        font-size: 0.75rem;
+        font-weight: 600;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: all 0.15s ease;
+    }
+
+    .logout-pill-btn:hover {
+        color: var(--danger-color);
+        border-color: rgba(239, 68, 68, 0.35);
+        background: var(--danger-bg);
     }
 
     .nav-list {
@@ -473,13 +503,16 @@
         border: 1px solid var(--border-color);
     }
 
-    /* === SELETOR SEGMENTADO DE TEMA (CLARO / ESCURO) === */
+    /* === SELETOR SEGMENTADO DE TEMA NO RODAPÉ === */
+    .sidebar-theme-dock {
+        padding: 0 0.85rem 0.65rem;
+    }
+
     .theme-segment {
         display: grid;
         grid-template-columns: 1fr 1fr;
         gap: 3px;
         padding: 3px;
-        margin-bottom: 4px;
         border-radius: 10px;
         background-color: var(--bg-elevated);
         border: 1px solid var(--border-color);

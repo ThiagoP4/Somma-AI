@@ -69,8 +69,8 @@
     --bg-hover: rgba(255, 255, 255, 0.04);
 
     --text-primary: #F8FAFC;
-    --text-secondary: #94A3B8;
-    --text-muted: #64748B;
+    --text-secondary: #A3B1C6;
+    --text-muted: #7F8FA6;
     --text-inverse: #FFFFFF;
 
     --border-color: rgba(255, 255, 255, 0.07);
@@ -568,6 +568,8 @@ body.dark select optgroup {
   .tx-value,
   .legend-val,
   .cb-values strong,
+  .cc-invoice-val,
+  .stats-highlight-val,
   .apexcharts-datalabel-value,
   /* Registros (Compras, Entradas, Categorias) */
   .metric-val,
@@ -633,6 +635,8 @@ body.dark select optgroup {
   .tx-value,
   .legend-val,
   .cb-values strong,
+  .cc-invoice-val,
+  .stats-highlight-val,
   .apexcharts-datalabel-value,
   .metric-val,
   .record-value,

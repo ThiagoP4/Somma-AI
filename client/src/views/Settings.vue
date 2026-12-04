@@ -6,6 +6,7 @@
     } from '@phosphor-icons/vue';
     import { useFinanceStore } from '../stores/useFinanceStore';
     import { useAlertStore } from '../stores/useAlertStore';
+    import CustomSelect from '../components/ui/CustomSelect.vue';
     import {
         isBiometricSupported,
         getBiometricConfig,
@@ -193,10 +194,14 @@
 
                     <div class="input-group">
                         <label>Modo de Filtro Padrão na Topbar</label>
-                        <select v-model="settings.defaultFilterMode">
-                            <option value="month">Calendário Mensal (1º ao último dia do mês)</option>
-                            <option value="invoice">Ciclo de Fatura de Cartão de Crédito</option>
-                        </select>
+                        <CustomSelect
+                            :model-value="settings.defaultFilterMode"
+                            :options="[
+                                { value: 'month', label: 'Calendário Mensal (1º ao último dia do mês)' },
+                                { value: 'invoice', label: 'Ciclo de Fatura de Cartão de Crédito' }
+                            ]"
+                            @update:model-value="(val) => (settings.defaultFilterMode = val as 'month' | 'invoice')"
+                        />
                     </div>
                 </div>
             </section>

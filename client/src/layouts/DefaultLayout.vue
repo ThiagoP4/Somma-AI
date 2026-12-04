@@ -35,7 +35,7 @@
     const currentSectionLabel = computed(() => {
         const map: Record<string, string> = {
             '/': 'Visão Geral',
-            '/dashboard': 'Dashboard Analítico',
+            '/dashboard': 'Análises',
             '/records': 'Registros Financeiros',
             '/investments': 'Investimentos & Cofrinhos',
             '/copilot': 'Copilot IA',
@@ -111,8 +111,6 @@
             <PhList size="22" />
           </button>
           <div class="breadcrumb" aria-label="Localização atual">
-            <span class="bc-root">Somma</span>
-            <span class="bc-sep" aria-hidden="true">/</span>
             <span class="bc-current">{{ currentSectionLabel }}</span>
           </div>
         </div>
@@ -127,8 +125,9 @@
             :title="isPrivacyBlurActive ? 'Mostrar valores na tela (Alt+P)' : 'Ocultar todos os valores na tela (Alt+P)'"
             :aria-label="isPrivacyBlurActive ? 'Mostrar valores' : 'Ocultar valores'"
           >
-            <PhEyeSlash v-if="isPrivacyBlurActive" size="17" weight="bold" />
-            <PhEye v-else size="17" />
+            <PhEyeSlash v-if="isPrivacyBlurActive" size="16" weight="bold" />
+            <PhEye v-else size="16" />
+            <span class="privacy-eye-label">{{ isPrivacyBlurActive ? 'Mostrar' : 'Ocultar' }}</span>
           </button>
 
           <!-- SELETOR DE MÊS / FATURA COM SETAS RÁPIDAS < > -->
@@ -504,8 +503,9 @@
     }
 
     .privacy-eye-btn {
-      width: 36px;
       height: 36px;
+      padding: 0 0.72rem;
+      gap: 6px;
       border-radius: 10px;
       border: 1px solid var(--border-color);
       background-color: var(--bg-card);
@@ -514,8 +514,24 @@
       align-items: center;
       justify-content: center;
       cursor: pointer;
+      font-family: inherit;
+      font-size: 0.78rem;
+      font-weight: 600;
       transition: all 0.15s ease;
-      padding: 0;
+    }
+
+    .privacy-eye-label {
+      line-height: 1;
+    }
+
+    @media (max-width: 640px) {
+      .privacy-eye-label {
+        display: none;
+      }
+      .privacy-eye-btn {
+        width: 36px;
+        padding: 0;
+      }
     }
 
     .privacy-eye-btn:hover {
