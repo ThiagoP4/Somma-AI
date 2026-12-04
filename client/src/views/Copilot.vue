@@ -41,6 +41,12 @@
         return raw ? raw.split(' ')[0] : 'você';
     });
 
+    const demoEmail = String(import.meta.env.VITE_DEMO_EMAIL || '').trim().toLowerCase();
+    const isDemoAccount = computed(() => {
+        const currentEmail = String(profileStore.userEmail || '').trim().toLowerCase();
+        return Boolean(demoEmail && currentEmail && currentEmail === demoEmail);
+    });
+
     const totalInvestedWealth = computed(() => {
         const fixed = piggybankStore.piggybanks.reduce((acc, p) => acc + Number(p.current_amount || 0), 0);
         const variable = assetsStore.assets.reduce(
@@ -588,12 +594,15 @@
             const token = sessionData.session?.access_token;
             const webhookUrl = import.meta.env.VITE_N8N_WEBHOOK_URL;
 
-            if (!webhookUrl) {
+            if (isDemoAccount.value || !webhookUrl) {
                 await new Promise(r => setTimeout(r, 450));
+                const localReply = generateLocalCopilotAnswer(text);
                 messages.value.push({
                     id: Date.now(),
                     role: 'ai',
-                    content: generateLocalCopilotAnswer(text)
+                    content: isDemoAccount.value
+                        ? `${localReply}\n\n*Modo Demo: resposta gerada pelo motor estatístico local (IA em nuvem exclusiva para contas pessoais).*`
+                        : localReply
                 });
                 return;
             }
@@ -679,6 +688,15 @@
                 <span class="live-ctx-pill pill-wealth" v-if="totalInvestedWealth > 0">
                     <PhTrendUp size="13" weight="bold" />
                     <span>Guardado: <strong>{{ formatBrl(totalInvestedWealth) }}</strong></span>
+                </span>
+
+                <span
+                    v-if="isDemoAccount"
+                    class="live-ctx-pill pill-demo"
+                    title="Na conta demo, o Copilot responde usando o motor estatístico local"
+                >
+                    <PhSparkle size="13" weight="fill" />
+                    <span><strong>Modo Demo</strong> • Motor Local</span>
                 </span>
             </div>
 
@@ -895,6 +913,16 @@
     .live-ctx-pill.pill-positive {
         border-color: rgba(16, 185, 129, 0.28);
         background: rgba(16, 185, 129, 0.08);
+    }
+
+    .live-ctx-pill.pill-demo {
+        background: rgba(99, 102, 241, 0.12);
+        border-color: rgba(99, 102, 241, 0.35);
+        color: var(--primary-color);
+    }
+
+    .live-ctx-pill.pill-demo strong {
+        color: var(--primary-color);
     }
 
     .live-ctx-pill.pill-positive strong {

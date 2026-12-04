@@ -25,6 +25,7 @@
     const router = useRouter();
     const route = useRoute();
     const loading = ref(false);
+    const demoLoading = ref(false);
     const isSignUp = ref(false);
     const showPassword = ref(false);
     const email = ref('');
@@ -33,6 +34,10 @@
     const firstName = ref('');
     const lastName = ref('');  
     const phone = ref('');
+
+    const demoEmail = String(import.meta.env.VITE_DEMO_EMAIL || '').trim();
+    const demoPassword = String(import.meta.env.VITE_DEMO_PASSWORD || '').trim();
+    const hasDemoAccount = Boolean(demoEmail && demoPassword);
 
     const BIOMETRIC_PROMPT_DISMISSED_KEY = 'somma_biometric_prompt_dismissed_v1';
 
@@ -141,6 +146,29 @@
     const switchMode = (signup: boolean) => {
         isSignUp.value = signup;
         errorMessage.value = '';
+    };
+
+    const handleDemoLogin = async () => {
+        if (!hasDemoAccount || loading.value || demoLoading.value) return;
+        demoLoading.value = true;
+        errorMessage.value = '';
+        try {
+            const { error } = await supabase.auth.signInWithPassword({
+                email: demoEmail,
+                password: demoPassword,
+            });
+            if (error) throw error;
+            // Não sincroniza nem solicita biometria na conta demo para preservar a digital da conta pessoal
+            localStorage.setItem('lastActivity', Date.now().toString());
+            markSessionBiometricUnlocked();
+            showAlert('Você entrou na Conta Demo! Explore à vontade.', 'success');
+            await router.replace('/');
+        } catch (error: any) {
+            console.error('Erro ao entrar na conta demo:', error);
+            errorMessage.value = 'Não foi possível entrar na conta demo agora. Tente novamente em instantes.';
+        } finally {
+            demoLoading.value = false;
+        }
     };
 
     const handleAuth = async () => {
@@ -321,6 +349,17 @@
                     >
                         Usar e-mail e senha ou criar conta
                     </button>
+
+                    <button
+                        v-if="hasDemoAccount"
+                        type="button"
+                        class="demo-btn"
+                        :disabled="demoLoading || biometricLoading"
+                        @click="handleDemoLogin"
+                    >
+                        <PhSparkle size="16" weight="duotone" />
+                        <span>{{ demoLoading ? 'Entrando na demo...' : 'Testar conta demo' }}</span>
+                    </button>
                 </div>
 
                 <!-- MODO 2: FORMULÁRIO PADRÃO DE E-MAIL / SENHA / CADASTRO -->
@@ -442,13 +481,28 @@
                         {{ errorMessage }}
                     </div>
 
-                    <button type="submit" class="submit-btn" :disabled="loading">
+                    <button type="submit" class="submit-btn" :disabled="loading || demoLoading">
                         <span v-if="loading">Autenticando...</span>
                         <template v-else>
                             <span>{{ isSignUp ? 'Concluir cadastro' : 'Acessar painel' }}</span>
                             <PhArrowRight size="18" weight="bold" />
                         </template>
                     </button>
+
+                    <template v-if="!isSignUp && hasDemoAccount">
+                        <div class="demo-divider">
+                            <span>ou explore sem cadastro</span>
+                        </div>
+                        <button
+                            type="button"
+                            class="demo-btn"
+                            :disabled="loading || demoLoading"
+                            @click="handleDemoLogin"
+                        >
+                            <PhSparkle size="17" weight="duotone" />
+                            <span>{{ demoLoading ? 'Entrando na demo...' : 'Testar conta demo' }}</span>
+                        </button>
+                    </template>
 
                     <button
                         v-if="!isSignUp && canUseBiometricLogin"
@@ -1262,6 +1316,53 @@
         background: var(--bg-elevated);
         color: var(--text-primary);
         border: 1px solid var(--border-color);
+    }
+
+    .demo-divider {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        margin: 0.25rem 0;
+        color: var(--text-muted);
+        font-size: 0.76rem;
+        font-weight: 500;
+    }
+
+    .demo-divider::before,
+    .demo-divider::after {
+        content: '';
+        flex: 1;
+        height: 1px;
+        background: var(--border-color);
+    }
+
+    .demo-btn {
+        width: 100%;
+        padding: 0.78rem 1rem;
+        border-radius: 12px;
+        border: 1px solid rgba(99, 102, 241, 0.35);
+        background: rgba(99, 102, 241, 0.08);
+        color: var(--primary-color);
+        font-family: inherit;
+        font-size: 0.9rem;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        cursor: pointer;
+        transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+    }
+
+    .demo-btn:hover:not(:disabled) {
+        background: rgba(99, 102, 241, 0.15);
+        border-color: rgba(99, 102, 241, 0.55);
+        transform: translateY(-1px);
+    }
+
+    .demo-btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
     }
 
     .auth-footer {

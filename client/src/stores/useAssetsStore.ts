@@ -23,58 +23,7 @@ export interface VariableAsset {
     created_at?: string;
 }
 
-const MOCK_ASSETS_KEY = 'somma_mock_variable_assets_v1';
-
-const DEFAULT_MOCK_ASSETS: VariableAsset[] = [
-    {
-        id_asset: 'mock-asset-1',
-        user_id: 'mock-user-123',
-        ticker: 'MXRF11',
-        name: 'Maxi Renda FII',
-        asset_class: 'FII',
-        broker: 'Banco Inter',
-        quantity: 120,
-        average_price: 9.85,
-        current_price: 10.12,
-        currency: 'BRL'
-    },
-    {
-        id_asset: 'mock-asset-2',
-        user_id: 'mock-user-123',
-        ticker: 'PETR4',
-        name: 'Petrobras PN',
-        asset_class: 'ACAO',
-        broker: 'XP Investimentos',
-        quantity: 45,
-        average_price: 34.20,
-        current_price: 38.60,
-        currency: 'BRL'
-    },
-    {
-        id_asset: 'mock-asset-3',
-        user_id: 'mock-user-123',
-        ticker: 'IVVB11',
-        name: 'iShares S&P 500 ETF',
-        asset_class: 'ETF',
-        broker: 'BTG Pactual',
-        quantity: 6,
-        average_price: 315.00,
-        current_price: 368.40,
-        currency: 'BRL'
-    },
-    {
-        id_asset: 'mock-asset-4',
-        user_id: 'mock-user-123',
-        ticker: 'BTC',
-        name: 'Bitcoin',
-        asset_class: 'CRIPTO',
-        broker: 'Binance',
-        quantity: 0.0085,
-        average_price: 340000,
-        current_price: 515000,
-        currency: 'BRL'
-    }
-];
+const LEGACY_ASSETS_KEY = 'somma_mock_variable_assets_v1';
 
 export const useAssetsStore = defineStore('variableAssets', () => {
     const assets = ref<VariableAsset[]>([]);
@@ -83,10 +32,8 @@ export const useAssetsStore = defineStore('variableAssets', () => {
 
     const profileStore = useProfileStore();
 
-    const isMock = import.meta.env.VITE_USE_MOCK === 'true' || import.meta.env.MODE === 'mock';
-
     const getLocalAssetsStorageKey = () =>
-        profileStore.userId ? `somma_variable_assets_${profileStore.userId}` : MOCK_ASSETS_KEY;
+        profileStore.userId ? `somma_variable_assets_${profileStore.userId}` : 'somma_variable_assets_guest';
 
     const loadLocalAssets = (): VariableAsset[] => {
         try {
@@ -95,7 +42,7 @@ export const useAssetsStore = defineStore('variableAssets', () => {
             if (raw) return JSON.parse(raw);
 
             // Migra automaticamente ativos salvos na chave antiga antes da unificação (ex: MXRF11 e USDT)
-            const legacyRaw = localStorage.getItem(MOCK_ASSETS_KEY);
+            const legacyRaw = localStorage.getItem(LEGACY_ASSETS_KEY);
             if (legacyRaw) {
                 const parsed = JSON.parse(legacyRaw);
                 if (Array.isArray(parsed) && parsed.length > 0) {
@@ -106,7 +53,7 @@ export const useAssetsStore = defineStore('variableAssets', () => {
         } catch {
             // fallback
         }
-        return isMock ? [...DEFAULT_MOCK_ASSETS] : [];
+        return [];
     };
 
     const saveLocalAssets = (list: VariableAsset[]) => {
@@ -304,10 +251,6 @@ export const useAssetsStore = defineStore('variableAssets', () => {
         isLoading.value = true;
         try {
             if (!profileStore.userId) await profileStore.fetchProfileData();
-            if (isMock) {
-                assets.value = loadLocalAssets();
-                return;
-            }
 
             const { data, error } = await supabase
                 .from('fin_piggybank')
@@ -447,14 +390,14 @@ export const useAssetsStore = defineStore('variableAssets', () => {
         if (!profileStore.userId) await profileStore.fetchProfileData();
         const cleanPayload = {
             ...payload,
-            user_id: profileStore.userId || 'mock-user-123',
+            user_id: profileStore.userId,
             ticker: payload.ticker.trim().toUpperCase(),
             quantity: Number(payload.quantity) || 0,
             average_price: Number(payload.average_price) || 0,
             current_price: Number(payload.current_price) || Number(payload.average_price) || 0
         };
 
-        if (!isMock && profileStore.userId) {
+        if (profileStore.userId) {
             const rowPayload = encodeAssetToPiggyRow(cleanPayload, profileStore.userId);
             const { data, error } = await supabase
                 .from('fin_piggybank')
@@ -487,7 +430,7 @@ export const useAssetsStore = defineStore('variableAssets', () => {
 
         const merged = { ...assets.value[idx], ...updates } as VariableAsset;
 
-        if (!isMock && profileStore.userId && !id.startsWith('mock-') && !id.startsWith('asset-')) {
+        if (profileStore.userId && !id.startsWith('asset-')) {
             const rowPayload = encodeAssetToPiggyRow(merged, profileStore.userId);
             const { error } = await supabase
                 .from('fin_piggybank')
@@ -504,7 +447,7 @@ export const useAssetsStore = defineStore('variableAssets', () => {
     };
 
     const deleteAsset = async (id: string) => {
-        if (!isMock && profileStore.userId && !id.startsWith('mock-') && !id.startsWith('asset-')) {
+        if (profileStore.userId && !id.startsWith('asset-')) {
             const { error } = await supabase
                 .from('fin_piggybank')
                 .delete()

@@ -114,7 +114,7 @@ router.beforeEach(async (to, from, next) => {
 
     if (to.meta.requiresAuth && !isAuthenticated) {
         next('/login');
-    } else if (to.meta.requiresGuest && isAuthenticated && import.meta.env.MODE !== 'mock') {
+    } else if (to.meta.requiresGuest && isAuthenticated) {
         next('/');
     } else {
         next();
