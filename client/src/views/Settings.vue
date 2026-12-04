@@ -1,7 +1,7 @@
 <script setup lang="ts">
     import { ref, onMounted } from 'vue';
     import {
-        PhSparkle, PhPalette, PhDatabase,
+        PhPalette, PhDatabase,
         PhFloppyDisk, PhDownloadSimple, PhTrash, PhFingerprint
     } from '@phosphor-icons/vue';
     import { useFinanceStore } from '../stores/useFinanceStore';
@@ -23,9 +23,6 @@
     const isDarkMode = ref(document.body.classList.contains('dark') || localStorage.getItem('theme') !== 'light');
 
     const settings = ref({
-        defaultCdiMonthlyPct: 0.85,
-        maxSafeInstallmentCommitmentPct: 20,
-        protectEmergencyFundInAi: true,
         defaultFilterMode: 'month' as 'month' | 'invoice'
     });
 
@@ -140,7 +137,7 @@
         <header class="page-header">
             <div>
                 <h1>Configurações do Sistema</h1>
-                <p class="subtitle">Personalize o armazenamento da sua carteira, parâmetros financeiros da IA e aparência</p>
+                <p class="subtitle">Personalize a aparência, biometria e backup da sua conta</p>
             </div>
             <button class="btn-primary" @click="handleSaveSettings">
                 <PhFloppyDisk size="17" weight="bold" />
@@ -149,50 +146,7 @@
         </header>
 
         <div class="settings-grid">
-            <!-- CARD 1: PARÂMETROS DO COPILOT IA & MATEMÁTICA FINANCEIRA -->
-            <section class="settings-card">
-                <div class="card-top">
-                    <div class="icon-badge badge-indigo">
-                        <PhSparkle size="20" weight="duotone" />
-                    </div>
-                    <div class="card-titles">
-                        <h2>Consultor IA & Simulador Financeiro</h2>
-                        <p>Taxas de referência para cálculo de compras à vista vs. parceladas (VPL)</p>
-                    </div>
-                </div>
-
-                <div class="form-stack">
-                    <div class="row-2">
-                        <div class="input-group">
-                            <label>Rendimento Líquido dos Cofrinhos (% a.m.)</label>
-                            <input type="number" step="0.05" v-model.number="settings.defaultCdiMonthlyPct" />
-                            <small class="field-hint">Ex: 0.85% equivale a ~100% do CDI líquido</small>
-                        </div>
-                        <div class="input-group">
-                            <label>Teto Saudável para Novas Parcelas (% da Sobra)</label>
-                            <input type="number" min="5" max="80" v-model.number="settings.maxSafeInstallmentCommitmentPct" />
-                            <small class="field-hint">Recomendado pelo Copilot: até 20% da margem livre</small>
-                        </div>
-                    </div>
-
-                    <div class="toggle-row">
-                        <div class="toggle-info">
-                            <strong>Proteger Reserva de Emergência nas Recomendações</strong>
-                            <span>Instrui a IA a nunca sugerir o uso da Reserva de Emergência para compras de consumo</span>
-                        </div>
-                        <button
-                            type="button"
-                            class="switch"
-                            :class="{ active: settings.protectEmergencyFundInAi }"
-                            @click="settings.protectEmergencyFundInAi = !settings.protectEmergencyFundInAi"
-                        >
-                            <span class="switch-thumb"></span>
-                        </button>
-                    </div>
-                </div>
-            </section>
-
-            <!-- CARD 3: APARÊNCIA & INTERFACE -->
+            <!-- CARD 1: APARÊNCIA & INTERFACE -->
             <section class="settings-card">
                 <div class="card-top">
                     <div class="icon-badge badge-indigo">
@@ -231,8 +185,8 @@
                                 <span class="sw-dot"></span>
                             </div>
                             <div class="choice-meta">
-                                <strong>Slate Light</strong>
-                                <span>Fundo claro editorial de alta legibilidade</span>
+                                <strong>Warm Paper</strong>
+                                <span>Papel quente editorial com destaque oliva</span>
                             </div>
                         </div>
                     </div>

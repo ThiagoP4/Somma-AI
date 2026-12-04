@@ -32,9 +32,9 @@
 
     const isDarkMode = ref(document.body.classList.contains('dark') || localStorage.getItem('theme') !== 'light');
 
-    const toggleTheme = () => {
-        isDarkMode.value = !isDarkMode.value;
-        if (isDarkMode.value) {
+    const setTheme = (dark: boolean) => {
+        isDarkMode.value = dark;
+        if (dark) {
             document.body.classList.add('dark');
             localStorage.setItem('theme', 'dark');
         } else {
@@ -176,23 +176,27 @@
             <div class="nav-group">
                 <span class="group-label">Preferências</span>
                 <nav class="nav-list">
-                    <!-- Switch de Tema Integrado -->
-                    <div class="theme-row" @click="toggleTheme">
-                        <div class="theme-left">
-                            <PhMoon v-if="isDarkMode" size="18" weight="duotone" class="nav-icon theme-icon" />
-                            <PhSun v-else size="18" weight="duotone" class="nav-icon theme-icon" />
-                            <span class="nav-label">{{ isDarkMode ? 'Modo Escuro' : 'Modo Claro' }}</span>
-                        </div>
+                    <!-- Seletor Segmentado de Tema (Claro / Escuro) -->
+                    <div class="theme-segment" role="group" aria-label="Tema de aparência">
                         <button
                             type="button"
-                            role="switch"
-                            :aria-checked="isDarkMode"
-                            aria-label="Alternar modo escuro"
-                            class="switch"
-                            :class="{ active: isDarkMode }"
-                            @click.stop="toggleTheme"
+                            class="theme-seg-btn light"
+                            :class="{ active: !isDarkMode }"
+                            :aria-pressed="!isDarkMode"
+                            @click="setTheme(false)"
                         >
-                            <span class="switch-thumb"></span>
+                            <PhSun size="15" :weight="!isDarkMode ? 'fill' : 'regular'" />
+                            <span>Claro</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="theme-seg-btn dark"
+                            :class="{ active: isDarkMode }"
+                            :aria-pressed="isDarkMode"
+                            @click="setTheme(true)"
+                        >
+                            <PhMoon size="15" :weight="isDarkMode ? 'fill' : 'regular'" />
+                            <span>Escuro</span>
                         </button>
                     </div>
 
@@ -469,66 +473,52 @@
         border: 1px solid var(--border-color);
     }
 
-    /* === LINHA DO TEMA === */
-    .theme-row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 0.5rem 0.65rem;
-        border-radius: 9px;
-        cursor: pointer;
-        color: var(--text-secondary);
-        font-size: 0.875rem;
-        font-weight: 500;
-        transition: background-color 0.15s ease, color 0.15s ease;
+    /* === SELETOR SEGMENTADO DE TEMA (CLARO / ESCURO) === */
+    .theme-segment {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 3px;
+        padding: 3px;
+        margin-bottom: 4px;
+        border-radius: 10px;
+        background-color: var(--bg-elevated);
+        border: 1px solid var(--border-color);
     }
 
-    .theme-row:hover {
-        background-color: var(--bg-hover);
+    .theme-seg-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 0.42rem 0.5rem;
+        border-radius: 7px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--text-muted);
+        font-family: inherit;
+        font-size: 0.78rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.16s ease;
+    }
+
+    .theme-seg-btn:hover:not(.active) {
         color: var(--text-primary);
     }
 
-    .theme-left {
-        display: flex;
-        align-items: center;
-        gap: 0.7rem;
+    .theme-seg-btn.active {
+        background-color: var(--bg-card);
+        color: var(--text-primary);
+        border-color: var(--border-color);
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
     }
 
-    .theme-icon {
-        color: var(--primary-color);
+    .theme-seg-btn.light.active svg {
+        color: #F59E0B;
     }
 
-    .switch {
-        width: 36px;
-        height: 20px;
-        border-radius: 99px;
-        background-color: var(--bg-elevated);
-        border: 1px solid var(--border-color);
-        position: relative;
-        cursor: pointer;
-        padding: 0;
-        transition: background-color 0.2s ease, border-color 0.2s ease;
-    }
-
-    .switch.active {
-        background-color: var(--primary-color);
-        border-color: var(--primary-color);
-    }
-
-    .switch-thumb {
-        position: absolute;
-        top: 2px;
-        left: 2px;
-        width: 14px;
-        height: 14px;
-        border-radius: 50%;
-        background-color: white;
-        transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-    }
-
-    .switch.active .switch-thumb {
-        transform: translateX(16px);
+    .theme-seg-btn.dark.active svg {
+        color: #818CF8;
     }
 
     /* === DOWNLOAD APP BANNER (WEB ONLY) === */

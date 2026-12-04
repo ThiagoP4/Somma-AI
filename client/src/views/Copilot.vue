@@ -817,8 +817,10 @@
     .copilot-layout {
         display: flex;
         flex-direction: column;
-        height: calc(100vh - 110px);
+        height: calc(100dvh - 122px);
+        margin-bottom: -4.5rem;
         position: relative;
+        overflow: hidden;
     }
 
     /* === TOPO COM PÍLULAS DE CONTEXTO AO VIVO === */

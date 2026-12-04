@@ -7,56 +7,56 @@
 }
 
 :root {
-    /* --- TEMA CLARO (Fintech Clean: Slate & Indigo) --- */
-    --bg-page: #F8FAFC;
-    --bg-card: #FFFFFF;
-    --bg-elevated: #F1F5F9;
-    --bg-input: #F1F5F9;
-    --bg-hover: rgba(15, 23, 42, 0.04);
+    /* --- TEMA CLARO (Warm Paper & Olive) --- */
+    --bg-page: #EFEFE8;
+    --bg-card: #E7E7DE;
+    --bg-elevated: #DDDED3;
+    --bg-input: #F5F5EF;
+    --bg-hover: rgba(20, 21, 18, 0.05);
 
-    --text-primary: #0F172A;
-    --text-secondary: #64748B;
-    --text-muted: #94A3B8;
+    --text-primary: #161713;
+    --text-secondary: #5A5C52;
+    --text-muted: #7F8276;
     --text-inverse: #FFFFFF;
 
-    --border-color: #E2E8F0;
-    --border-subtle: #F1F5F9;
-    --shadow-color: rgba(15, 23, 42, 0.05);
-    --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.02);
-    --shadow-md: 0 10px 25px -5px rgba(15, 23, 42, 0.06), 0 8px 10px -6px rgba(15, 23, 42, 0.03);
+    --border-color: rgba(22, 23, 19, 0.1);
+    --border-subtle: rgba(22, 23, 19, 0.06);
+    --shadow-color: rgba(22, 23, 19, 0.06);
+    --shadow-sm: 0 1px 3px rgba(22, 23, 19, 0.05), 0 1px 2px rgba(22, 23, 19, 0.03);
+    --shadow-md: 0 10px 25px -5px rgba(22, 23, 19, 0.08), 0 8px 10px -6px rgba(22, 23, 19, 0.04);
 
-    /* --- Cor Única da Marca (Electric Indigo & Violet) --- */
-    --primary-color: #6366F1;
-    --primary-hover: #4F46E5;
-    --accent-color: #8B5CF6;
-    --primary-gradient: linear-gradient(135deg, #6366F1 0%, #8B5CF6 100%);
-    --primary-subtle: rgba(99, 102, 241, 0.1);
-    --primary-glow: rgba(99, 102, 241, 0.25);
+    /* --- Cor de Destaque no Modo Claro (Olive Accent) --- */
+    --primary-color: #7D8B1F;
+    --primary-hover: #697617;
+    --accent-color: #93A227;
+    --primary-gradient: linear-gradient(135deg, #869422 0%, #6D7A18 100%);
+    --primary-subtle: rgba(125, 139, 31, 0.14);
+    --primary-glow: rgba(125, 139, 31, 0.25);
 
     /* --- Estados Semânticos Padronizados --- */
     --success-color: #10B981;
-    --success-text: #059669;
-    --success-bg: rgba(16, 185, 129, 0.1);
+    --success-text: #047857;
+    --success-bg: rgba(16, 185, 129, 0.12);
 
-    --danger-color: #F43F5E;
-    --danger-text: #E11D48;
-    --danger-bg: rgba(244, 63, 94, 0.1);
+    --danger-color: #E11D48;
+    --danger-text: #BE123C;
+    --danger-bg: rgba(225, 29, 72, 0.1);
 
-    --info-color: #3B82F6;
-    --info-bg: rgba(59, 130, 246, 0.1);
+    --info-color: #2563EB;
+    --info-bg: rgba(37, 99, 235, 0.1);
 
-    --purple-color: #8B5CF6;
-    --purple-bg: rgba(139, 92, 246, 0.1);
+    --purple-color: #7C3AED;
+    --purple-bg: rgba(124, 58, 237, 0.1);
 
     /* --- Cartão de Destaque (Saldo Principal) --- */
-    --card-highlight-bg: linear-gradient(135deg, #EEF2FF 0%, #F5F3FF 100%);
-    --card-highlight-border: rgba(99, 102, 241, 0.2);
-    --card-highlight-text: #1E1B4B;
-    --card-highlight-title: #4F46E5;
+    --card-highlight-bg: linear-gradient(135deg, #E5E8D3 0%, #E7E7DE 70%);
+    --card-highlight-border: rgba(125, 139, 31, 0.28);
+    --card-highlight-text: #161713;
+    --card-highlight-title: #5D6914;
 
     /* --- Cartões Aninhados ou Secundários --- */
-    --card-nested-bg: #F8FAFC;
-    --card-nested-border: #E2E8F0;
+    --card-nested-bg: #EFEFE8;
+    --card-nested-border: rgba(22, 23, 19, 0.08);
 }
 
 /* Quando a classe .dark for adicionada no HTML/body */
@@ -519,51 +519,164 @@ textarea:focus {
 }
 
 
+body.dark,
+body.dark input,
+body.dark select,
+body.dark textarea {
+    color-scheme: dark;
+}
+
+body.dark select option,
+body.dark select optgroup {
+    background-color: var(--bg-card);
+    color: var(--text-primary);
+}
+
+/* Scrollbar moderna e discreta em todo o app (substitui barra cinza grossa do Windows) */
+* {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+}
+
+*::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+    background-color: rgba(148, 163, 184, 0.28);
+    border-radius: 99px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(148, 163, 184, 0.48);
+}
+
 /* =========================================================================
    MODO PRIVACIDADE GLOBAL (OLHINHO NA TOPBAR / ALT+P PARA AMBIENTE DE TRABALHO)
    ========================================================================= */
-.privacy-blur-active .balance-amount,
-.privacy-blur-active .val-income,
-.privacy-blur-active .val-expense,
-.privacy-blur-active .tx-value,
-.privacy-blur-active .legend-val,
-.privacy-blur-active .stat-value,
-.privacy-blur-active .metric-val,
-.privacy-blur-active .record-value,
-.privacy-blur-active .hero-total-val,
-.privacy-blur-active .split-val,
-.privacy-blur-active .piggy-amount,
-.privacy-blur-active .pm-val,
-.privacy-blur-active .kpi-value,
-.privacy-blur-active .kpi-val,
-.privacy-blur-active .price-val,
-.privacy-blur-active .p-val,
-.privacy-blur-active .total-amt,
-.privacy-blur-active .te-val,
-.privacy-blur-active .cb-values strong {
+.privacy-blur-active :is(
+  [data-private-value],
+  /* Home */
+  .balance-amount,
+  .val-income,
+  .val-expense,
+  .tx-value,
+  .legend-val,
+  .cb-values strong,
+  .apexcharts-datalabel-value,
+  /* Registros (Compras, Entradas, Categorias) */
+  .metric-val,
+  .record-value,
+  .cat-month-total,
+  /* Investimentos - Renda Fixa */
+  .rail-total,
+  .rail-yield-row,
+  .pos-balance,
+  .phc-amount,
+  .phc-yield-pill,
+  .goal-caption-row,
+  .pcc-info strong,
+  .reconcile-hint,
+  .rdf-vals,
+  .dyc-sub-gain,
+  .dyc-badge,
+  .dyc-val,
+  .piggy-amount,
+  .pm-val,
+  /* Investimentos - Renda Variável */
+  .hero-total-val,
+  .split-val,
+  .pos-val,
+  .vit-sub,
+  .vit-value,
+  .hero-sub-item strong,
+  .hero-sub-stat strong,
+  .pos-metric strong,
+  .pos-profit strong,
+  .div-est strong,
+  .v-alloc-vals small,
+  /* Dashboard */
+  .stat-value,
+  .stat-helper,
+  .te-val,
+  .card-summary-row strong,
+  .savings-badge,
+  /* Copilot */
+  .live-ctx-pill strong,
+  /* Assinaturas */
+  .kpi-value,
+  .price-val,
+  .renewal-meta strong,
+  .sub-monthly-equiv,
+  /* Modo Casal */
+  .kpi-val,
+  .p-val,
+  .total-amt,
+  .your-share,
+  .goal-amounts
+) {
   filter: blur(7px);
   transition: filter 0.18s ease;
   user-select: none;
 }
 
-.privacy-blur-active .balance-amount:hover,
-.privacy-blur-active .val-income:hover,
-.privacy-blur-active .val-expense:hover,
-.privacy-blur-active .tx-value:hover,
-.privacy-blur-active .legend-val:hover,
-.privacy-blur-active .stat-value:hover,
-.privacy-blur-active .metric-val:hover,
-.privacy-blur-active .record-value:hover,
-.privacy-blur-active .hero-total-val:hover,
-.privacy-blur-active .split-val:hover,
-.privacy-blur-active .piggy-amount:hover,
-.privacy-blur-active .pm-val:hover,
-.privacy-blur-active .kpi-value:hover,
-.privacy-blur-active .kpi-val:hover,
-.privacy-blur-active .price-val:hover,
-.privacy-blur-active .p-val:hover,
-.privacy-blur-active .total-amt:hover,
-.privacy-blur-active .te-val:hover,
-.privacy-blur-active .cb-values strong:hover {
+.privacy-blur-active :is(
+  [data-private-value],
+  .balance-amount,
+  .val-income,
+  .val-expense,
+  .tx-value,
+  .legend-val,
+  .cb-values strong,
+  .apexcharts-datalabel-value,
+  .metric-val,
+  .record-value,
+  .cat-month-total,
+  .rail-total,
+  .rail-yield-row,
+  .pos-balance,
+  .phc-amount,
+  .phc-yield-pill,
+  .goal-caption-row,
+  .pcc-info strong,
+  .reconcile-hint,
+  .rdf-vals,
+  .dyc-sub-gain,
+  .dyc-badge,
+  .dyc-val,
+  .piggy-amount,
+  .pm-val,
+  .hero-total-val,
+  .split-val,
+  .pos-val,
+  .vit-sub,
+  .vit-value,
+  .hero-sub-item strong,
+  .hero-sub-stat strong,
+  .pos-metric strong,
+  .pos-profit strong,
+  .div-est strong,
+  .v-alloc-vals small,
+  .stat-value,
+  .stat-helper,
+  .te-val,
+  .card-summary-row strong,
+  .savings-badge,
+  .live-ctx-pill strong,
+  .kpi-value,
+  .price-val,
+  .renewal-meta strong,
+  .sub-monthly-equiv,
+  .kpi-val,
+  .p-val,
+  .total-amt,
+  .your-share,
+  .goal-amounts
+):hover {
   filter: none;
 }
