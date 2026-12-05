@@ -95,6 +95,7 @@
 
     // Integração Entrada -> Caixinha / Aplicação
     const depositToPiggybank = ref(false);
+    const piggyLinkMode = ref<'deposit' | 'link_only'>('deposit');
     const selectedPiggybankId = ref('');
 
     const selectedPiggybankObj = computed(() =>
@@ -172,6 +173,13 @@
             categoryId.value = props.transactionData.categoryId;
             paymentId.value = props.transactionData.payment_id || '';
             date.value = (props.transactionData.date || '').split('T')[0];
+            if (isIncome.value) {
+                piggyLinkMode.value = 'link_only';
+                if (props.transactionData.piggybank_id) {
+                    depositToPiggybank.value = true;
+                    selectedPiggybankId.value = props.transactionData.piggybank_id;
+                }
+            }
         }
     });
 
@@ -262,7 +270,7 @@
             return;
         }
 
-        if (isIncome.value && !isEditing.value && depositToPiggybank.value && !selectedPiggybankId.value) {
+        if (isIncome.value && depositToPiggybank.value && !selectedPiggybankId.value) {
             showAlert('Selecione a caixinha de destino ou desative a opção.', 'warning');
             return;
         }
@@ -290,8 +298,15 @@
                 user_id: user.id,
             };
 
+            const linkedPiggyId = isIncome.value && depositToPiggybank.value && selectedPiggybankId.value
+                ? selectedPiggybankId.value
+                : null;
+
             const payload = isIncome.value
-                ? basePayload
+                ? {
+                    ...basePayload,
+                    piggybank_id: linkedPiggyId,
+                }
                 : {
                     ...basePayload,
                     payment_id: paymentId.value || null,
@@ -300,11 +315,28 @@
 
             if (isEditing.value) {
                 if (isIncome.value) {
-                    const { error } = await supabase
+                    let { error } = await supabase
                         .from('fin_income')
                         .update(payload)
                         .eq('idIncome', props.transactionData.idIncome);
+                    if (error && /piggybank_id/i.test(error.message || '')) {
+                        const { piggybank_id: _omit, ...fallbackPayload } = payload as any;
+                        const retry = await supabase
+                            .from('fin_income')
+                            .update(fallbackPayload)
+                            .eq('idIncome', props.transactionData.idIncome);
+                        error = retry.error;
+                    }
                     if (error) throw error;
+
+                    if (linkedPiggyId && piggyLinkMode.value === 'deposit') {
+                        const targetName = selectedPiggybankObj.value?.title || 'Caixinha';
+                        await piggybankStore.addTransaction(linkedPiggyId, 'deposit', payload.value);
+                        showAlert(
+                            `Entrada atualizada e ${formatCurrency(payload.value)} somados em "${targetName}"!`,
+                            'success'
+                        );
+                    }
                 } else {
                     const { error: pErr } = await supabase
                         .from('fin_purchase')
@@ -330,18 +362,30 @@
                 }
             } else {
                 if (isIncome.value) {
-                    const { error } = await supabase
+                    let { error } = await supabase
                         .from('fin_income')
                         .insert(payload);
+                    if (error && /piggybank_id/i.test(error.message || '')) {
+                        const { piggybank_id: _omit, ...fallbackPayload } = payload as any;
+                        const retry = await supabase.from('fin_income').insert(fallbackPayload);
+                        error = retry.error;
+                    }
                     if (error) throw error;
 
-                    if (depositToPiggybank.value && selectedPiggybankId.value) {
+                    if (linkedPiggyId) {
                         const targetName = selectedPiggybankObj.value?.title || 'Caixinha';
-                        await piggybankStore.addTransaction(selectedPiggybankId.value, 'deposit', payload.value);
-                        showAlert(
-                            `Entrada registrada e ${formatCurrency(payload.value)} guardados em "${targetName}"!`,
-                            'success'
-                        );
+                        if (piggyLinkMode.value === 'deposit') {
+                            await piggybankStore.addTransaction(linkedPiggyId, 'deposit', payload.value);
+                            showAlert(
+                                `Entrada registrada e ${formatCurrency(payload.value)} guardados em "${targetName}"!`,
+                                'success'
+                            );
+                        } else {
+                            showAlert(
+                                `Entrada vinculada a "${targetName}" sem alterar o saldo atual.`,
+                                'success'
+                            );
+                        }
                     }
                 } else {
                     const { data: returnData, error: purchaseError } = await supabase
@@ -720,14 +764,14 @@
             </div>
 
             <!-- 7. INTEGRAÇÃO ENTRADA -> CAIXINHA / APLICAÇÃO -->
-            <div class="tx-option-card income-card" v-if="isIncome && !isEditing && piggybankStore.piggybanks.length > 0">
+            <div class="tx-option-card income-card" v-if="isIncome && piggybankStore.piggybanks.length > 0">
                 <div class="tx-option-top">
                     <div class="card-text">
                         <span class="card-title">
                             <PhVault size="15" weight="duotone" class="inline-icon" />
-                            Guardar em uma Caixinha?
+                            Vincular a uma Caixinha / Conta?
                         </span>
-                        <span class="card-subtitle">Soma automaticamente no saldo da aplicação</span>
+                        <span class="card-subtitle">Deposite agora ou apenas vincule se o valor já está lá</span>
                     </div>
                     <label class="switch income-switch">
                         <input type="checkbox" v-model="depositToPiggybank" />
@@ -736,6 +780,25 @@
                 </div>
 
                 <div v-if="depositToPiggybank" class="tx-option-body" @click.stop>
+                    <div class="piggy-mode-row">
+                        <button
+                            type="button"
+                            class="piggy-mode-chip"
+                            :class="{ active: piggyLinkMode === 'deposit' }"
+                            @click="piggyLinkMode = 'deposit'"
+                        >
+                            Somar no saldo
+                        </button>
+                        <button
+                            type="button"
+                            class="piggy-mode-chip"
+                            :class="{ active: piggyLinkMode === 'link_only' }"
+                            @click="piggyLinkMode = 'link_only'"
+                        >
+                            Apenas vincular (já está lá)
+                        </button>
+                    </div>
+
                     <div class="custom-select-wrap">
                         <button
                             type="button"
@@ -767,11 +830,14 @@
                     </div>
 
                     <div v-if="selectedPiggybankObj" class="piggy-balance-preview">
-                        <span>Saldo na caixinha</span>
-                        <strong>
+                        <span>{{ piggyLinkMode === 'deposit' ? 'Saldo na caixinha' : 'Saldo atual (não será alterado)' }}</span>
+                        <strong v-if="piggyLinkMode === 'deposit'">
                             {{ formatCurrency(selectedPiggybankObj.current_amount) }}
                             →
                             <em class="preview-after">{{ formatCurrency(projectedPiggyBalance) }}</em>
+                        </strong>
+                        <strong v-else>
+                            {{ formatCurrency(selectedPiggybankObj.current_amount) }}
                         </strong>
                     </div>
                 </div>
@@ -1313,6 +1379,31 @@
         gap: 0.6rem;
         padding-top: 0.65rem;
         border-top: 1px solid var(--border-color);
+    }
+
+    .piggy-mode-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+    }
+
+    .piggy-mode-chip {
+        padding: 0.42rem 0.6rem;
+        border-radius: 9px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-card);
+        color: var(--text-secondary);
+        font-family: inherit;
+        font-size: 0.74rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.14s ease;
+    }
+
+    .piggy-mode-chip.active {
+        border-color: rgba(16, 185, 129, 0.5);
+        background: rgba(16, 185, 129, 0.12);
+        color: #10B981;
     }
 
     .inline-icon {

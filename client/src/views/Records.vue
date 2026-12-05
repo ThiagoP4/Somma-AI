@@ -16,11 +16,13 @@
     import { useFilterStore } from '../stores/useFilterStore';
     import { useProfileStore } from '../stores/useProfileStore';
     import { useFinanceStore } from '../stores/useFinanceStore';
+    import { usePiggybankStore } from '../stores/usePiggybankStore';
     import { storeToRefs } from 'pinia';
 
     const { showAlert } = useAlertStore();
     const profileStore = useProfileStore();
     const financeStore = useFinanceStore();
+    const piggybankStore = usePiggybankStore();
 
     interface Registry {
         idPurchase?: number;
@@ -306,15 +308,72 @@
 
             // 2. ABA ENTRADAS
             if (currentTab.value === 'entradas') {
-                const { data, error } = await supabase
-                    .from('fin_income')
-                    .select('*, fin_category(description, color)')
-                    .order('date', { ascending: false })
-                    .gte('date', startDate)
-                    .lte('date', endDate);
-                
+                if (piggybankStore.piggybanks.length === 0) {
+                    await piggybankStore.fetchPiggybanks();
+                }
+
+                const [{ data, error }, { data: yieldRows }] = await Promise.all([
+                    supabase
+                        .from('fin_income')
+                        .select('*, fin_category(description, color)')
+                        .order('date', { ascending: false })
+                        .gte('date', startDate)
+                        .lte('date', endDate),
+                    supabase
+                        .from('fin_yield')
+                        .select('*')
+                        .eq('user_id', profileStore.userId)
+                        .gte('reference_date', startDate)
+                        .lte('reference_date', endDate)
+                        .order('reference_date', { ascending: false })
+                ]);
+
                 if (error) throw error;
-                registries.value = data || [];
+
+                const normalizeStr = (s: string) =>
+                    String(s || '')
+                        .normalize('NFD')
+                        .replace(/[\u0300-\u036f]/g, '')
+                        .replace(/\s+/g, ' ')
+                        .trim()
+                        .toLowerCase();
+
+                const yieldsByPiggy = new Map<string, any[]>();
+                for (const yr of (yieldRows || []) as any[]) {
+                    const pid = yr.piggybank_id;
+                    if (!pid) continue;
+                    if (!yieldsByPiggy.has(pid)) yieldsByPiggy.set(pid, []);
+                    yieldsByPiggy.get(pid)!.push(yr);
+                }
+
+                registries.value = (data || []).map((inc: any) => {
+                    const isYieldEntry = /rendimento|provento/i.test(String(inc.title || ''))
+                        || /rendimento|provento/i.test(String(inc.fin_category?.description || ''));
+
+                    let matchedPiggy = inc.piggybank_id
+                        ? piggybankStore.piggybanks.find(p => p.id_piggybank === inc.piggybank_id)
+                        : null;
+
+                    if (!matchedPiggy && isYieldEntry) {
+                        const normTitle = normalizeStr(inc.title);
+                        matchedPiggy = piggybankStore.piggybanks.find(p =>
+                            normTitle === normalizeStr(`Rendimento • ${p.title}`)
+                            || normTitle.includes(normalizeStr(p.title))
+                        ) || null;
+                    }
+
+                    const linkedPiggyId = inc.piggybank_id || matchedPiggy?.id_piggybank || null;
+                    const linkedHistory = isYieldEntry && linkedPiggyId
+                        ? (yieldsByPiggy.get(linkedPiggyId) || [])
+                        : [];
+
+                    return {
+                        ...inc,
+                        linkedPiggyId,
+                        linkedPiggyName: matchedPiggy?.title || null,
+                        yieldHistory: linkedHistory
+                    };
+                });
                 return;
             }
 
@@ -397,6 +456,21 @@
             showAlert('Erro ao carregar registros', 'error');
         } finally {
             loading.value = false;
+        }
+    };
+
+    const handleUpdateYieldDay = async (payload: { piggybankId: string; referenceDate: string; netYield: number }) => {
+        try {
+            await piggybankStore.updateYieldDayEntry(
+                payload.piggybankId,
+                payload.referenceDate,
+                payload.netYield
+            );
+            showAlert('Rendimento diário atualizado e saldo recalculado!', 'success');
+            await fetchRegistries();
+        } catch (err: any) {
+            console.error(err);
+            showAlert(err?.message || 'Não foi possível atualizar o dia de rendimento.', 'error');
         }
     };
 
@@ -541,6 +615,7 @@
                     @edit="openEditModal"
                     @delete="deleteRegistry"
                     @toggle-paid="togglePaymentStatus"
+                    @update-yield-day="handleUpdateYieldDay"
                 />
 
                 <CategoryGrid 
