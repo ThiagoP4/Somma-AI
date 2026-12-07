@@ -5,6 +5,7 @@
   import { useFilterStore } from '../stores/useFilterStore';
   import { useProfileStore } from '../stores/useProfileStore';
   import { useFinanceStore } from '../stores/useFinanceStore';
+  import { useCoupleStore } from '../stores/useCoupleStore';
   import { storeToRefs } from 'pinia';
 
   import {
@@ -28,6 +29,7 @@
   const filterStore = useFilterStore();
   const profileStore = useProfileStore();
   const financeStore = useFinanceStore();
+  const coupleStore = useCoupleStore();
   const { selectedMonth, selectedYear, filterMode, selectedCardIds } = storeToRefs(filterStore);
   const { monthNames } = filterStore;
   const { totalMonthIncome: totalIncomesMonth, monthInstallments: rawInstallmentsMonth } = storeToRefs(financeStore);
@@ -478,42 +480,87 @@
         }
       }
 
-      const { data, error } = await supabase.rpc('get_dashboard_data', params);
+      if (coupleStore.isCoupleMode && coupleStore.activeCoupleId) {
+        const items = rawInstallmentsMonth.value;
+        const total = Math.round(items.reduce((acc, i) => acc + Number(i.value || 0), 0) * 100) / 100;
+        const count = items.length;
+        const ticketMedio = count > 0 ? Math.round((total / count) * 100) / 100 : 0;
 
-      if (error) throw error;
-      
-      const apiData = data;
+        const prevStart = new Date(selectedYear.value, selectedMonth.value - 1, 1).toISOString().split('T')[0];
+        const prevEnd = new Date(selectedYear.value, selectedMonth.value, 0).toISOString().split('T')[0];
+        const { data: prevRows } = await supabase
+          .from('fin_installment')
+          .select('value, fin_purchase!inner(couple_id)')
+          .eq('fin_purchase.couple_id', coupleStore.activeCoupleId)
+          .gte('dueDate', prevStart)
+          .lte('dueDate', prevEnd);
+        const lastTotal = Math.round(((prevRows || []) as any[]).reduce((acc, r) => acc + Number(r.value || 0), 0) * 100) / 100;
 
-      if (!apiData) return;
-      
-      dashboardData.value = {
-        total: Number(apiData.total) || 0,
-        count: Number(apiData.count) || 0,
-        ticketMedio: Number(apiData.ticketMedio) || 0,
-        trend: {
-          status: apiData.trend?.status || 'stable',
-          text: apiData.trend?.text || 'Sem dados',
-          current: Number(apiData.trend?.current) || 0,
-          last: Number(apiData.trend?.last) || 0
-        },
-        pieChart: { series: [], labels: [], colors: [] },
-        lineChart: { series: [], categories: [] }
-      };
+        const catMap = new Map<string, { value: number; color: string }>();
+        const fallbackPalette = ['#6366F1', '#8B5CF6', '#38BDF8', '#EC4899', '#10B981', '#F59E0B'];
+        let cIdx = 0;
+        for (const it of items) {
+          const label = it.fin_purchase?.fin_category?.description || 'Outros';
+          const color = it.fin_purchase?.fin_category?.color || fallbackPalette[cIdx++ % fallbackPalette.length]!;
+          const prev = catMap.get(label);
+          catMap.set(label, {
+            value: Math.round(((prev?.value || 0) + Number(it.value || 0)) * 100) / 100,
+            color: prev?.color || color
+          });
+        }
+        const sortedCats = Array.from(catMap.entries()).sort((a, b) => b[1].value - a[1].value);
+        const labels = sortedCats.map(([k]) => k);
+        const series = sortedCats.map(([, v]) => v.value);
+        const colors = sortedCats.map(([, v]) => v.color);
 
-      if (apiData.pieChart && apiData.pieChart.series) {
-        pieSeries.value = apiData.pieChart.series;
-        dashboardData.value.pieChart = {
-          series: apiData.pieChart.series || [],
-          labels: apiData.pieChart.labels || [],
-          colors: apiData.pieChart.colors || []
+        dashboardData.value = {
+          total,
+          count,
+          ticketMedio,
+          trend: { status: 'stable', text: '—', current: total, last: lastTotal },
+          pieChart: { series, labels, colors },
+          lineChart: { series: [], categories: [] }
         };
-        pieOptions.value = {
-          ...pieOptions.value,
-          labels: apiData.pieChart.labels || [],
-          colors: apiData.pieChart.colors || []
-        };
+        pieSeries.value = series;
+        pieOptions.value = { ...pieOptions.value, labels, colors };
       } else {
-        pieSeries.value = [];
+        const { data, error } = await supabase.rpc('get_dashboard_data', params);
+
+        if (error) throw error;
+        
+        const apiData = data;
+
+        if (!apiData) return;
+        
+        dashboardData.value = {
+          total: Number(apiData.total) || 0,
+          count: Number(apiData.count) || 0,
+          ticketMedio: Number(apiData.ticketMedio) || 0,
+          trend: {
+            status: apiData.trend?.status || 'stable',
+            text: apiData.trend?.text || 'Sem dados',
+            current: Number(apiData.trend?.current) || 0,
+            last: Number(apiData.trend?.last) || 0
+          },
+          pieChart: { series: [], labels: [], colors: [] },
+          lineChart: { series: [], categories: [] }
+        };
+
+        if (apiData.pieChart && apiData.pieChart.series) {
+          pieSeries.value = apiData.pieChart.series;
+          dashboardData.value.pieChart = {
+            series: apiData.pieChart.series || [],
+            labels: apiData.pieChart.labels || [],
+            colors: apiData.pieChart.colors || []
+          };
+          pieOptions.value = {
+            ...pieOptions.value,
+            labels: apiData.pieChart.labels || [],
+            colors: apiData.pieChart.colors || []
+          };
+        } else {
+          pieSeries.value = [];
+        }
       }
 
       // Constrói a curva de acumulação diretamente dos lançamentos do mês (garantindo que TODOS os dias até o último lançamento apareçam, terminando no total exato!)
@@ -536,7 +583,7 @@
           { name: 'Acumulado', data: accData }
         ];
 
-        const lastMonthTotal = Number(apiData.trend?.last) || 0;
+        const lastMonthTotal = Number(dashboardData.value.trend?.last) || 0;
         if (lastMonthTotal > 0) {
           const daysInMonth = new Date(selectedYear.value, selectedMonth.value + 1, 0).getDate();
           const refData = sortedDates.map((catDate, idx) => {
@@ -563,7 +610,7 @@
     }
   };
 
-  watch([selectedMonth, selectedYear, filterMode, selectedCardIds], () => {
+  watch([selectedMonth, selectedYear, filterMode, selectedCardIds, () => coupleStore.workspaceVersion], () => {
     fetchData();
   }, { deep: true });
 

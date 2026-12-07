@@ -1,1029 +1,957 @@
 <script setup lang="ts">
-    import { ref, computed, onMounted } from 'vue';
+    import { ref, computed, onMounted, watch } from 'vue';
+    import { useRouter } from 'vue-router';
     import {
-        PhHeart, PhPlus, PhScales, PhArrowsLeftRight, PhCheckCircle,
-        PhTrash, PhX, PhSparkle, PhTarget
+        PhHeart, PhCopy, PhCheck, PhLink, PhLinkBreak, PhArrowsLeftRight,
+        PhScales, PhSparkle, PhArrowRight, PhUser, PhWarning
     } from '@phosphor-icons/vue';
     import { storeToRefs } from 'pinia';
+    import { supabase } from '../services/supabase';
     import { useProfileStore } from '../stores/useProfileStore';
+    import { useCoupleStore, type CoupleSplitMethod } from '../stores/useCoupleStore';
+    import { useFilterStore } from '../stores/useFilterStore';
     import { useAlertStore } from '../stores/useAlertStore';
+    import ConfirmModal from '../components/ConfirmModal.vue';
 
-    interface SharedExpense {
-        id: string;
+    interface CoupleExpenseItem {
+        id: number;
         title: string;
-        category: string;
-        amount: number;
-        paidBy: 'user' | 'partner';
+        value: number;
         date: string;
+        category: string;
+        paidByMe: boolean;
+        fromPersonal: boolean;
     }
 
-    interface CoupleGoal {
-        id: string;
-        title: string;
-        current: number;
-        target: number;
-    }
-
+    const router = useRouter();
     const profileStore = useProfileStore();
-    const { userName } = storeToRefs(profileStore);
+    const coupleStore = useCoupleStore();
+    const filterStore = useFilterStore();
     const { showAlert } = useAlertStore();
 
-    const STORAGE_KEY = 'somma_couple_mode_v1';
+    const { userName, userId } = storeToRefs(profileStore);
+    const {
+        couple,
+        hasActiveCouple,
+        hasPendingInvite,
+        isCoupleMode,
+        activeCoupleId,
+        partnerDisplayName,
+        partnerFirstName,
+        migrationMissing
+    } = storeToRefs(coupleStore);
+    const { selectedMonth, selectedYear } = storeToRefs(filterStore);
 
-    const partnerName = ref('Parceiro(a)');
-    const splitMethod = ref<'proportional' | 'equal'>('equal');
-    const userIncome = ref(0);
-    const partnerIncome = ref(0);
+    const inviteInput = ref('');
+    const actionLoading = ref(false);
+    const copiedCode = ref(false);
+    const isConfirmingLeave = ref(false);
 
-    const isEditingSetup = ref(false);
-    const isAddExpenseOpen = ref(false);
-    const isAddGoalOpen = ref(false);
-
-    const newGoal = ref({
-        title: '',
-        current: 0,
-        target: 0
-    });
-
-    const newExpense = ref({
-        title: '',
-        category: 'Moradia & Contas',
-        amount: 0,
-        paidBy: 'user' as 'user' | 'partner',
-        date: new Date().toISOString().split('T')[0] || ''
-    });
-
-    const sharedExpenses = ref<SharedExpense[]>([]);
-    const coupleGoals = ref<CoupleGoal[]>([]);
-
-    const saveCoupleState = () => {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({
-            partnerName: partnerName.value,
-            splitMethod: splitMethod.value,
-            userIncome: userIncome.value,
-            partnerIncome: partnerIncome.value,
-            sharedExpenses: sharedExpenses.value,
-            coupleGoals: coupleGoals.value
-        }));
-    };
-
-    onMounted(() => {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-            try {
-                const parsed = JSON.parse(raw);
-                if (parsed.partnerName) partnerName.value = parsed.partnerName;
-                if (parsed.splitMethod) splitMethod.value = parsed.splitMethod;
-                if (parsed.userIncome) userIncome.value = parsed.userIncome;
-                if (parsed.partnerIncome) partnerIncome.value = parsed.partnerIncome;
-                if (Array.isArray(parsed.sharedExpenses)) sharedExpenses.value = parsed.sharedExpenses;
-                if (Array.isArray(parsed.coupleGoals)) coupleGoals.value = parsed.coupleGoals;
-            } catch {
-                // ignora erro de parse
-            }
-        }
-    });
+    const loadingSummary = ref(false);
+    const monthExpenses = ref<CoupleExpenseItem[]>([]);
+    const myMonthIncome = ref(0);
+    const partnerMonthIncome = ref(0);
 
     const firstUserName = computed(() => {
-        const n = userName.value || 'Você';
+        const n = (userName.value || 'Você').trim();
         return n.split(' ')[0] || 'Você';
     });
 
-    // Percentual de responsabilidade de cada um (Proporcional à renda vs 50/50)
-    const userShareRatio = computed(() => {
+    const splitMethod = computed<CoupleSplitMethod>(() => couple.value?.split_method || 'equal');
+
+    const formatCurrency = (val: number) =>
+        new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0);
+
+    const formatBrDate = (iso: string) => {
+        const clean = String(iso || '').slice(0, 10);
+        const parts = clean.split('-');
+        return parts.length === 3 ? `${parts[2]}/${parts[1]}` : clean;
+    };
+
+    const loadCoupleMonthSummary = async () => {
+        if (!hasActiveCouple.value || !activeCoupleId.value) {
+            monthExpenses.value = [];
+            myMonthIncome.value = 0;
+            partnerMonthIncome.value = 0;
+            return;
+        }
+        loadingSummary.value = true;
+        try {
+            const startDate = new Date(selectedYear.value, selectedMonth.value, 1).toISOString().split('T')[0];
+            const endDate = new Date(selectedYear.value, selectedMonth.value + 1, 0).toISOString().split('T')[0];
+
+            const [{ data: instRows }, { data: incRows }] = await Promise.all([
+                supabase
+                    .from('fin_installment')
+                    .select('idInstallment, value, dueDate, installmentNumber, fin_purchase!inner(title, user_id, couple_id, include_in_personal, total_installments, fin_category(description))')
+                    .eq('fin_purchase.couple_id', activeCoupleId.value)
+                    .gte('dueDate', startDate)
+                    .lte('dueDate', endDate)
+                    .order('dueDate', { ascending: false }),
+                supabase
+                    .from('fin_income')
+                    .select('value, user_id')
+                    .eq('couple_id', activeCoupleId.value)
+                    .gte('date', startDate)
+                    .lte('date', endDate)
+            ]);
+
+            monthExpenses.value = ((instRows || []) as any[]).map((r) => {
+                const p = r.fin_purchase || {};
+                const multi = Number(p.total_installments || 1) > 1 ? ` (${r.installmentNumber}/${p.total_installments}x)` : '';
+                return {
+                    id: r.idInstallment,
+                    title: `${p.title || 'Despesa'}${multi}`,
+                    value: Number(r.value || 0),
+                    date: r.dueDate,
+                    category: p.fin_category?.description || 'Sem categoria',
+                    paidByMe: p.user_id === userId.value,
+                    fromPersonal: p.include_in_personal !== false
+                };
+            });
+
+            let mine = 0;
+            let theirs = 0;
+            for (const row of (incRows || []) as any[]) {
+                const v = Number(row.value || 0);
+                if (row.user_id === userId.value) mine += v;
+                else theirs += v;
+            }
+            myMonthIncome.value = Math.round(mine * 100) / 100;
+            partnerMonthIncome.value = Math.round(theirs * 100) / 100;
+        } catch (err) {
+            console.warn('[CoupleMode] Erro ao carregar resumo do casal:', err);
+        } finally {
+            loadingSummary.value = false;
+        }
+    };
+
+    const totalSharedExpenses = computed(() =>
+        monthExpenses.value.reduce((acc, e) => acc + e.value, 0)
+    );
+
+    const totalPaidByMe = computed(() =>
+        monthExpenses.value.filter(e => e.paidByMe).reduce((acc, e) => acc + e.value, 0)
+    );
+
+    const totalPaidByPartner = computed(() =>
+        monthExpenses.value.filter(e => !e.paidByMe).reduce((acc, e) => acc + e.value, 0)
+    );
+
+    const myShareRatio = computed(() => {
         if (splitMethod.value === 'equal') return 0.5;
-        const totalInc = (Number(userIncome.value) || 0) + (Number(partnerIncome.value) || 0);
-        if (totalInc <= 0) return 0.5;
-        return Number(userIncome.value) / totalInc;
+        const sumInc = myMonthIncome.value + partnerMonthIncome.value;
+        if (sumInc <= 0) return 0.5;
+        return myMonthIncome.value / sumInc;
     });
 
-    const partnerShareRatio = computed(() => 1 - userShareRatio.value);
+    const myFairQuota = computed(() => totalSharedExpenses.value * myShareRatio.value);
+    const settlementDiff = computed(() => Math.round((totalPaidByMe.value - myFairQuota.value) * 100) / 100);
 
-    const totalSharedExpenses = computed(() => {
-        return sharedExpenses.value.reduce((acc, item) => acc + Number(item.amount), 0);
-    });
-
-    const totalPaidByUser = computed(() => {
-        return sharedExpenses.value
-            .filter(e => e.paidBy === 'user')
-            .reduce((acc, item) => acc + Number(item.amount), 0);
-    });
-
-    const totalPaidByPartner = computed(() => {
-        return sharedExpenses.value
-            .filter(e => e.paidBy === 'partner')
-            .reduce((acc, item) => acc + Number(item.amount), 0);
-    });
-
-    const userFairQuota = computed(() => totalSharedExpenses.value * userShareRatio.value);
-    const partnerFairQuota = computed(() => totalSharedExpenses.value * partnerShareRatio.value);
-
-    // Saldo de Acerto: Se > 0, Você pagou a mais e o parceiro te deve. Se < 0, você deve ao parceiro.
-    const settlementDifference = computed(() => {
-        return totalPaidByUser.value - userFairQuota.value;
-    });
-
-    const formatCurrency = (val: number) => {
-        return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0);
+    const handleGenerateInvite = async () => {
+        actionLoading.value = true;
+        try {
+            await coupleStore.generateInviteCode();
+            showAlert('Código de convite gerado! Envie para o seu parceiro(a).', 'success');
+        } catch (err: any) {
+            showAlert(err?.message || 'Não foi possível gerar o código agora.', 'error');
+        } finally {
+            actionLoading.value = false;
+        }
     };
 
-    const handleAddExpense = () => {
-        if (!newExpense.value.title.trim() || newExpense.value.amount <= 0) {
-            showAlert('Informe a descrição e um valor válido para a despesa.', 'warning');
+    const handleCopyCode = async () => {
+        if (!couple.value?.invite_code) return;
+        try {
+            await navigator.clipboard.writeText(couple.value.invite_code);
+            copiedCode.value = true;
+            showAlert('Código copiado!', 'success');
+            setTimeout(() => { copiedCode.value = false; }, 2000);
+        } catch {
+            showAlert('Copie o código manualmente.', 'warning');
+        }
+    };
+
+    const handleAcceptInvite = async () => {
+        if (!inviteInput.value.trim()) {
+            showAlert('Digite o código de convite recebido.', 'warning');
             return;
         }
-        sharedExpenses.value.unshift({
-            id: `ce-${Date.now()}`,
-            title: newExpense.value.title.trim(),
-            category: newExpense.value.category,
-            amount: Number(newExpense.value.amount),
-            paidBy: newExpense.value.paidBy,
-            date: newExpense.value.date
-        });
-        saveCoupleState();
-        isAddExpenseOpen.value = false;
-        newExpense.value.title = '';
-        newExpense.value.amount = 0;
-        showAlert('Despesa compartilhada registrada!', 'success');
-    };
-
-    const removeExpense = (id: string) => {
-        sharedExpenses.value = sharedExpenses.value.filter(e => e.id !== id);
-        saveCoupleState();
-        showAlert('Despesa removida.', 'success');
-    };
-
-    const handleSaveSetup = () => {
-        saveCoupleState();
-        isEditingSetup.value = false;
-        showAlert('Regras de divisão do casal atualizadas!', 'success');
-    };
-
-    const handleAddGoal = () => {
-        if (!newGoal.value.title.trim() || newGoal.value.target <= 0) {
-            showAlert('Informe o nome da meta e um valor alvo válido.', 'warning');
-            return;
+        actionLoading.value = true;
+        try {
+            await coupleStore.acceptInviteCode(inviteInput.value);
+            inviteInput.value = '';
+            showAlert('Contas vinculadas! Agora vocês têm um ambiente isolado de Casal.', 'success');
+            await loadCoupleMonthSummary();
+        } catch (err: any) {
+            showAlert(err?.message || 'Código inválido ou expirado.', 'error');
+        } finally {
+            actionLoading.value = false;
         }
-        coupleGoals.value.push({
-            id: `cg-${Date.now()}`,
-            title: newGoal.value.title.trim(),
-            current: Math.max(0, Number(newGoal.value.current) || 0),
-            target: Number(newGoal.value.target)
-        });
-        saveCoupleState();
-        isAddGoalOpen.value = false;
-        newGoal.value = { title: '', current: 0, target: 0 };
-        showAlert('Meta a dois adicionada!', 'success');
     };
 
-    const removeGoal = (id: string) => {
-        coupleGoals.value = coupleGoals.value.filter(g => g.id !== id);
-        saveCoupleState();
-        showAlert('Meta removida.', 'success');
+    const handleChangeSplit = async (method: CoupleSplitMethod) => {
+        try {
+            await coupleStore.updateSplitMethod(method);
+            showAlert('Método de divisão atualizado!', 'success');
+        } catch (err: any) {
+            showAlert(err?.message || 'Erro ao atualizar divisão.', 'error');
+        }
     };
+
+    const handleEnterCoupleWorkspace = () => {
+        coupleStore.setWorkspace('couple');
+        router.push('/');
+    };
+
+    const handleReturnPersonalWorkspace = () => {
+        coupleStore.setWorkspace('personal');
+        router.push('/');
+    };
+
+    const handleConfirmLeave = async () => {
+        isConfirmingLeave.value = false;
+        actionLoading.value = true;
+        try {
+            await coupleStore.leaveCouple();
+            monthExpenses.value = [];
+            showAlert('Vínculo de casal encerrado.', 'info');
+        } catch (err: any) {
+            showAlert(err?.message || 'Não foi possível desvincular agora.', 'error');
+        } finally {
+            actionLoading.value = false;
+        }
+    };
+
+    onMounted(async () => {
+        await coupleStore.fetchCoupleState();
+        await loadCoupleMonthSummary();
+    });
+
+    watch([selectedMonth, selectedYear, activeCoupleId], () => {
+        loadCoupleMonthSummary();
+    });
 </script>
 
 <template>
     <div class="couple-page">
-        <header class="page-header">
-            <div>
-                <div class="header-title-row">
-                    <h1>Finanças em Casal</h1>
-                    <span class="couple-pill">
-                        <PhHeart size="13" weight="fill" />
-                        {{ firstUserName }} & {{ partnerName }}
-                    </span>
+        <header class="couple-header">
+            <div class="ch-title">
+                <div class="ch-icon">
+                    <PhHeart size="22" weight="fill" />
                 </div>
-                <p class="subtitle">Divisão inteligente de despesas da casa, acerto de contas justo e metas a dois</p>
+                <div>
+                    <h1>Modo Casal</h1>
+                    <p>Ambiente financeiro 100% isolado para dois, com compartilhamento seletivo de gastos pessoais.</p>
+                </div>
             </div>
 
-            <div class="header-actions">
-                <button class="btn-secondary" @click="isEditingSetup = !isEditingSetup">
-                    <PhScales size="17" />
-                    {{ isEditingSetup ? 'Fechar Regras' : 'Regra de Divisão' }}
+            <div v-if="hasActiveCouple" class="ch-actions">
+                <button
+                    v-if="!isCoupleMode"
+                    type="button"
+                    class="btn-couple-primary"
+                    @click="handleEnterCoupleWorkspace"
+                >
+                    <PhHeart size="16" weight="fill" />
+                    <span>Entrar no Ambiente Casal</span>
+                    <PhArrowRight size="15" weight="bold" />
                 </button>
-                <button class="btn-primary" @click="isAddExpenseOpen = true">
-                    <PhPlus size="17" weight="bold" />
-                    Lançar Gasto Conjunto
+                <button
+                    v-else
+                    type="button"
+                    class="btn-couple-outline"
+                    @click="handleReturnPersonalWorkspace"
+                >
+                    <PhUser size="16" weight="bold" />
+                    <span>Voltar para Pessoal</span>
                 </button>
             </div>
         </header>
 
-        <!-- Painel Expansível: Configurar Rendas e Regra (50/50 vs Proporcional) -->
-        <div v-if="isEditingSetup" class="setup-drawer">
-            <div class="setup-top">
-                <div>
-                    <h3>Regra de Divisão de Gastos</h3>
-                    <p>Na divisão proporcional, quem ganha mais contribui com uma fatia proporcionalmente justa das contas da casa.</p>
-                </div>
-                <div class="mode-switcher">
-                    <button
-                        type="button"
-                        class="mode-btn"
-                        :class="{ active: splitMethod === 'proportional' }"
-                        @click="splitMethod = 'proportional'"
-                    >
-                        Proporcional à Renda
-                    </button>
-                    <button
-                        type="button"
-                        class="mode-btn"
-                        :class="{ active: splitMethod === 'equal' }"
-                        @click="splitMethod = 'equal'"
-                    >
-                        Meio a Meio (50% / 50%)
-                    </button>
-                </div>
-            </div>
-
-            <div class="setup-inputs">
-                <div class="input-group">
-                    <label>Nome do seu Par</label>
-                    <input type="text" v-model="partnerName" placeholder="Ex: Marina" />
-                </div>
-                <div class="input-group">
-                    <label>Sua Renda Mensal ({{ firstUserName }})</label>
-                    <input type="number" step="100" v-model.number="userIncome" :disabled="splitMethod === 'equal'" />
-                </div>
-                <div class="input-group">
-                    <label>Renda Mensal de {{ partnerName }}</label>
-                    <input type="number" step="100" v-model.number="partnerIncome" :disabled="splitMethod === 'equal'" />
-                </div>
-                <div class="setup-save-col">
-                    <button type="button" class="btn-primary" @click="handleSaveSetup">
-                        Salvar Regra
-                    </button>
-                </div>
+        <!-- Alerta se a migration SQL ainda não foi aplicada no Supabase -->
+        <div v-if="migrationMissing" class="migration-banner">
+            <PhWarning size="20" weight="fill" />
+            <div>
+                <strong>Falta rodar a migration SQL do Modo Casal no Supabase.</strong>
+                <span>Execute o arquivo <code>supabase/migrations/20261207_couple_workspace.sql</code> no SQL Editor e recarregue a página.</span>
             </div>
         </div>
 
-        <!-- 3 KPIs Principais do Casal -->
-        <section class="couple-kpis">
-            <div class="kpi-card">
-                <div class="kpi-top">
-                    <span class="kpi-label">Despesas da Casa no Mês</span>
-                    <span class="split-tag">
-                        {{ splitMethod === 'proportional' ? 'Divisão Proporcional' : 'Divisão 50/50' }}
-                    </span>
+        <!-- ESTADO 1: NÃO VINCULADO -->
+        <section v-else-if="!hasActiveCouple" class="onboarding-grid">
+            <div class="couple-card">
+                <div class="card-badge">Opção 1 • Convidar</div>
+                <h2>Gerar código de convite</h2>
+                <p class="card-desc">
+                    Gere um código exclusivo e envie no WhatsApp para quem vai dividir o ambiente Casal com você.
+                </p>
+
+                <div v-if="hasPendingInvite && couple?.invite_code" class="code-box">
+                    <span class="code-label">Seu código ativo</span>
+                    <div class="code-row">
+                        <strong class="invite-code">{{ couple.invite_code }}</strong>
+                        <button type="button" class="btn-copy" @click="handleCopyCode">
+                            <PhCheck v-if="copiedCode" size="16" weight="bold" />
+                            <PhCopy v-else size="16" />
+                            <span>{{ copiedCode ? 'Copiado' : 'Copiar' }}</span>
+                        </button>
+                    </div>
+                    <p class="code-hint">Aguardando seu parceiro(a) colar este código na conta dele(a)...</p>
+                    <button type="button" class="btn-link-danger" :disabled="actionLoading" @click="isConfirmingLeave = true">
+                        Cancelar convite
+                    </button>
                 </div>
-                <div class="kpi-val">{{ formatCurrency(totalSharedExpenses) }}</div>
-                <div class="quota-bar">
-                    <div class="quota-user" :style="{ width: Math.round(userShareRatio * 100) + '%' }"></div>
-                </div>
-                <div class="quota-legend">
-                    <span>{{ firstUserName }} ({{ Math.round(userShareRatio * 100) }}%): <strong>{{ formatCurrency(userFairQuota) }}</strong></span>
-                    <span>{{ partnerName }} ({{ Math.round(partnerShareRatio * 100) }}%): <strong>{{ formatCurrency(partnerFairQuota) }}</strong></span>
-                </div>
+
+                <button
+                    v-else
+                    type="button"
+                    class="btn-couple-primary full"
+                    :disabled="actionLoading"
+                    @click="handleGenerateInvite"
+                >
+                    <PhSparkle size="16" weight="fill" />
+                    <span>{{ actionLoading ? 'Gerando...' : 'Gerar código de convite' }}</span>
+                </button>
             </div>
 
-            <div class="kpi-card">
-                <div class="kpi-top">
-                    <span class="kpi-label">Quem Pagou Quanto</span>
-                    <PhArrowsLeftRight size="18" class="muted-icon" />
-                </div>
-                <div class="paid-comparison">
-                    <div class="paid-person">
-                        <span class="p-name">{{ firstUserName }} pagou</span>
-                        <strong class="p-val">{{ formatCurrency(totalPaidByUser) }}</strong>
-                    </div>
-                    <div class="paid-divider"></div>
-                    <div class="paid-person">
-                        <span class="p-name">{{ partnerName }} pagou</span>
-                        <strong class="p-val">{{ formatCurrency(totalPaidByPartner) }}</strong>
-                    </div>
-                </div>
-                <span class="kpi-helper">Total acumulado de comprovantes lançados</span>
-            </div>
+            <div class="couple-card">
+                <div class="card-badge alt">Opção 2 • Aceitar</div>
+                <h2>Tenho um código de convite</h2>
+                <p class="card-desc">
+                    Recebeu um código no formato <strong>SM-XXXX</strong>? Cole abaixo para conectar as duas contas.
+                </p>
 
-            <!-- Card de Acerto de Contas (Quem deve a quem) -->
-            <div class="kpi-card highlight">
-                <div class="kpi-top">
-                    <span class="kpi-label">Acerto de Contas do Mês</span>
-                    <PhCheckCircle size="20" weight="fill" class="accent-icon" />
+                <form class="accept-form" @submit.prevent="handleAcceptInvite">
+                    <input
+                        v-model="inviteInput"
+                        type="text"
+                        class="code-input"
+                        placeholder="Ex: SM-4829"
+                        maxlength="12"
+                        autocomplete="off"
+                    />
+                    <button type="submit" class="btn-couple-primary full" :disabled="actionLoading || !inviteInput.trim()">
+                        <PhLink size="16" weight="bold" />
+                        <span>{{ actionLoading ? 'Vinculando...' : 'Vincular contas' }}</span>
+                    </button>
+                </form>
+
+                <div class="privacy-note">
+                    Seus lançamentos pessoais continuam 100% privados — só entram no Casal os itens criados dentro do ambiente Casal ou os pessoais que você marcar manualmente.
                 </div>
-                <template v-if="Math.abs(settlementDifference) < 1">
-                    <div class="kpi-val settled">Tudo Quitado!</div>
-                    <span class="kpi-helper">Vocês pagaram exatamente suas cotas justas.</span>
-                </template>
-                <template v-else-if="settlementDifference > 0">
-                    <div class="kpi-val text-success">+ {{ formatCurrency(settlementDifference) }}</div>
-                    <span class="kpi-helper">
-                        <strong>{{ partnerName }}</strong> deve transferir para <strong>{{ firstUserName }}</strong> para fechar o mês.
-                    </span>
-                </template>
-                <template v-else>
-                    <div class="kpi-val text-primary">{{ formatCurrency(Math.abs(settlementDifference)) }}</div>
-                    <span class="kpi-helper">
-                        <strong>{{ firstUserName }}</strong> deve transferir para <strong>{{ partnerName }}</strong> para fechar o mês.
-                    </span>
-                </template>
             </div>
         </section>
 
-        <!-- Grid Principal: Lista de Gastos Compartilhados + Metas do Casal -->
-        <div class="couple-main-grid">
-            <!-- Coluna Esquerda: Despesas Compartilhadas -->
-            <div class="shared-list-card">
-                <div class="card-header">
-                    <h3>Lançamentos Compartilhados</h3>
-                    <span class="count-pill">{{ sharedExpenses.length }} itens</span>
-                </div>
-
-                <div class="shared-rows" v-if="sharedExpenses.length > 0">
-                    <div class="shared-row" v-for="item in sharedExpenses" :key="item.id">
-                        <div class="row-left">
-                            <div class="payer-avatar" :class="item.paidBy === 'user' ? 'is-user' : 'is-partner'">
-                                {{ item.paidBy === 'user' ? firstUserName.charAt(0) : partnerName.charAt(0) }}
-                            </div>
-                            <div class="row-info">
-                                <span class="row-title">{{ item.title }}</span>
-                                <span class="row-meta">
-                                    {{ item.category }} • Pago por <strong>{{ item.paidBy === 'user' ? firstUserName : partnerName }}</strong>
-                                </span>
-                            </div>
-                        </div>
-
-                        <div class="row-right">
-                            <div class="row-amounts">
-                                <span class="total-amt">{{ formatCurrency(item.amount) }}</span>
-                                <span class="your-share">Sua parte: {{ formatCurrency(item.amount * userShareRatio) }}</span>
-                            </div>
-                            <button class="del-btn" @click="removeExpense(item.id)" title="Remover">
-                                <PhTrash size="16" />
-                            </button>
-                        </div>
+        <!-- ESTADO 2: CASAL CONECTADO -->
+        <template v-else>
+            <section class="connected-banner">
+                <div class="cb-left">
+                    <span class="cb-status-dot"></span>
+                    <div>
+                        <strong>Casal conectado: {{ firstUserName }} &amp; {{ partnerDisplayName }}</strong>
+                        <span>Use o seletor <b>Pessoal | Casal</b> na barra lateral para alternar todas as telas do Somma.</span>
                     </div>
                 </div>
 
-                <div v-else class="empty-state">
-                    Nenhuma despesa conjunta lançada neste mês.
-                </div>
-            </div>
-
-            <!-- Coluna Direita: Sonhos & Metas do Casal -->
-            <div class="couple-goals-card">
-                <div class="card-header">
-                    <div class="header-with-icon">
-                        <PhTarget size="19" weight="duotone" class="primary-icon" />
-                        <h3>Metas a Dois</h3>
+                <div class="cb-right">
+                    <div class="split-toggle" role="group" aria-label="Método de divisão">
+                        <button
+                            type="button"
+                            class="split-btn"
+                            :class="{ active: splitMethod === 'equal' }"
+                            @click="handleChangeSplit('equal')"
+                        >
+                            <PhScales size="14" /> 50 / 50
+                        </button>
+                        <button
+                            type="button"
+                            class="split-btn"
+                            :class="{ active: splitMethod === 'proportional' }"
+                            @click="handleChangeSplit('proportional')"
+                        >
+                            Proporcional
+                        </button>
                     </div>
-                    <button type="button" class="btn-secondary" style="padding: 0.35rem 0.7rem; font-size: 0.78rem;" @click="isAddGoalOpen = !isAddGoalOpen">
-                        <PhPlus size="14" weight="bold" />
-                        Nova Meta
+
+                    <button type="button" class="btn-unlink" @click="isConfirmingLeave = true" title="Desvincular casal">
+                        <PhLinkBreak size="15" />
+                        <span>Desvincular</span>
                     </button>
                 </div>
+            </section>
 
-                <form v-if="isAddGoalOpen" @submit.prevent="handleAddGoal" class="inline-goal-form" style="display: flex; flex-direction: column; gap: 0.55rem; padding: 0.85rem; background: var(--bg-page); border: 1px solid var(--border-color); border-radius: 12px; margin-bottom: 0.75rem;">
-                    <input type="text" v-model="newGoal.title" placeholder="Ex: Viagem, Reforma, Casamento..." required style="padding: 0.5rem 0.7rem; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-card); color: var(--text-primary);" />
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
-                        <input type="number" step="0.01" min="0" v-model.number="newGoal.current" placeholder="Já guardado (R$)" style="padding: 0.5rem 0.7rem; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-card); color: var(--text-primary);" />
-                        <input type="number" step="0.01" min="1" v-model.number="newGoal.target" placeholder="Meta total (R$)" required style="padding: 0.5rem 0.7rem; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-card); color: var(--text-primary);" />
-                    </div>
-                    <div style="display: flex; justify-content: flex-end; gap: 0.5rem;">
-                        <button type="button" class="btn-outline" style="padding: 0.35rem 0.7rem; font-size: 0.78rem;" @click="isAddGoalOpen = false">Cancelar</button>
-                        <button type="submit" class="btn-primary" style="padding: 0.35rem 0.8rem; font-size: 0.78rem;">Salvar Meta</button>
-                    </div>
-                </form>
-
-                <div v-if="coupleGoals.length > 0" class="c-goals-list">
-                    <div class="c-goal-item" v-for="g in coupleGoals" :key="g.id">
-                        <div class="cg-top">
-                            <span class="cg-title">{{ g.title }}</span>
-                            <div style="display: flex; align-items: center; gap: 0.45rem;">
-                                <span class="cg-pct">{{ Math.round((g.current / g.target) * 100) }}%</span>
-                                <button type="button" class="del-btn" @click="removeGoal(g.id)" title="Remover meta">
-                                    <PhTrash size="14" />
-                                </button>
-                            </div>
-                        </div>
-                        <div class="cg-values">
-                            <strong>{{ formatCurrency(g.current) }}</strong>
-                            <span>de {{ formatCurrency(g.target) }}</span>
-                        </div>
-                        <div class="cg-bar">
-                            <div class="cg-fill" :style="{ width: Math.min(100, Math.round((g.current / g.target) * 100)) + '%' }"></div>
-                        </div>
-                    </div>
-                </div>
-                <div v-else class="empty-state" style="padding: 1.25rem 0.5rem;">
-                    Nenhuma meta a dois cadastrada ainda.
+            <!-- KPIs do Acerto do Mês -->
+            <section class="couple-kpis">
+                <div class="kpi-box">
+                    <span class="kpi-label">Total do Casal no Mês</span>
+                    <strong class="kpi-value">{{ formatCurrency(totalSharedExpenses) }}</strong>
+                    <span class="kpi-sub">{{ monthExpenses.length }} lançamento(s) compartilhado(s)</span>
                 </div>
 
-                <div class="couple-ai-box">
-                    <PhSparkle size="18" weight="fill" class="sparkle-icon" />
-                    <p>
-                        <strong>Dica Somma AI:</strong> Com a divisão proporcional ({{ Math.round(userShareRatio * 100) }}% / {{ Math.round(partnerShareRatio * 100) }}%), ambos comprometem exatamente o mesmo percentual de suas rendas individuais com os custos fixos da casa!
-                    </p>
+                <div class="kpi-box">
+                    <span class="kpi-label">Pago por {{ firstUserName }}</span>
+                    <strong class="kpi-value">{{ formatCurrency(totalPaidByMe) }}</strong>
+                    <span class="kpi-sub">Parte justa: {{ formatCurrency(myFairQuota) }} ({{ Math.round(myShareRatio * 100) }}%)</span>
                 </div>
-            </div>
-        </div>
 
-        <!-- Modal de Nova Despesa Compartilhada -->
-        <Teleport to="body">
-            <div v-if="isAddExpenseOpen" class="modal-overlay" @mousedown.self="isAddExpenseOpen = false">
-                <div class="modal-content">
-                    <div class="modal-header">
-                        <h3>Novo Gasto Conjunto</h3>
-                        <button class="close-btn" @click="isAddExpenseOpen = false"><PhX size="20" /></button>
+                <div class="kpi-box">
+                    <span class="kpi-label">Pago por {{ partnerFirstName }}</span>
+                    <strong class="kpi-value">{{ formatCurrency(totalPaidByPartner) }}</strong>
+                    <span class="kpi-sub">Parte justa: {{ formatCurrency(totalSharedExpenses - myFairQuota) }} ({{ Math.round((1 - myShareRatio) * 100) }}%)</span>
+                </div>
+
+                <div class="kpi-box highlight">
+                    <span class="kpi-label"><PhArrowsLeftRight size="13" /> Acerto do Mês</span>
+                    <strong class="kpi-value">
+                        {{ Math.abs(settlementDiff) < 0.01 ? 'Tudo zerado!' : formatCurrency(Math.abs(settlementDiff)) }}
+                    </strong>
+                    <span class="kpi-sub">
+                        <template v-if="Math.abs(settlementDiff) < 0.01">Ninguém deve nada neste mês.</template>
+                        <template v-else-if="settlementDiff > 0">{{ partnerFirstName }} transfere para {{ firstUserName }}</template>
+                        <template v-else>{{ firstUserName }} transfere para {{ partnerFirstName }}</template>
+                    </span>
+                </div>
+            </section>
+
+            <!-- Lista de despesas do Casal no mês -->
+            <section class="couple-list-card">
+                <div class="clc-header">
+                    <h3>Lançamentos do Casal neste mês</h3>
+                    <span class="clc-hint">Inclui despesas criadas no ambiente Casal e despesas pessoais marcadas como Casal</span>
+                </div>
+
+                <div v-if="loadingSummary" class="clc-empty">Carregando lançamentos do casal...</div>
+                <div v-else-if="monthExpenses.length === 0" class="clc-empty">
+                    Nenhum lançamento compartilhado neste mês ainda. Entre no <strong>Ambiente Casal</strong> ou marque uma compra pessoal como <strong>Casal</strong>.
+                </div>
+                <div v-else class="clc-rows">
+                    <div v-for="exp in monthExpenses" :key="exp.id" class="clc-row">
+                        <div class="clc-info">
+                            <strong>{{ exp.title }}</strong>
+                            <div class="clc-meta">
+                                <span class="clc-pill">{{ exp.category }}</span>
+                                <span class="clc-pill payer">{{ exp.paidByMe ? firstUserName : partnerFirstName }}</span>
+                                <span v-if="exp.fromPersonal" class="clc-pill origin">Do pessoal</span>
+                                <span class="clc-date">{{ formatBrDate(exp.date) }}</span>
+                            </div>
+                        </div>
+                        <strong class="clc-val">{{ formatCurrency(exp.value) }}</strong>
                     </div>
-
-                    <form @submit.prevent="handleAddExpense" class="modal-form">
-                        <div class="input-group">
-                            <label>Descrição da Despesa</label>
-                            <input type="text" v-model="newExpense.title" placeholder="Ex: Supermercado, Conta de Luz, Jantar..." required />
-                        </div>
-
-                        <div class="form-row-2">
-                            <div class="input-group">
-                                <label>Valor Total (R$)</label>
-                                <input type="number" step="0.01" min="0.01" v-model.number="newExpense.amount" required />
-                            </div>
-                            <div class="input-group">
-                                <label>Quem pagou a conta?</label>
-                                <select v-model="newExpense.paidBy">
-                                    <option value="user">{{ firstUserName }} (Eu)</option>
-                                    <option value="partner">{{ partnerName }}</option>
-                                </select>
-                            </div>
-                        </div>
-
-                        <div class="form-row-2">
-                            <div class="input-group">
-                                <label>Categoria</label>
-                                <select v-model="newExpense.category">
-                                    <option value="Moradia & Contas">Moradia & Contas</option>
-                                    <option value="Supermercado">Supermercado</option>
-                                    <option value="Lazer a Dois">Lazer a Dois</option>
-                                    <option value="Viagens">Viagens</option>
-                                    <option value="Pets & Casa">Pets & Casa</option>
-                                </select>
-                            </div>
-                            <div class="input-group">
-                                <label>Data</label>
-                                <input type="date" v-model="newExpense.date" required />
-                            </div>
-                        </div>
-
-                        <div class="modal-actions">
-                            <button type="button" class="btn-outline" @click="isAddExpenseOpen = false">Cancelar</button>
-                            <button type="submit" class="btn-primary">Adicionar ao Casal</button>
-                        </div>
-                    </form>
                 </div>
-            </div>
-        </Teleport>
+            </section>
+        </template>
+
+        <ConfirmModal
+            :isOpen="isConfirmingLeave"
+            :title="hasActiveCouple ? 'Desvincular casal?' : 'Cancelar convite?'"
+            :message="hasActiveCouple
+                ? 'Vocês deixarão de compartilhar o ambiente de Casal. Os registros existentes não serão apagados, mas ficarão apenas com quem os criou.'
+                : 'O código de convite atual será invalidado.'"
+            @confirm="handleConfirmLeave"
+            @cancel="isConfirmingLeave = false"
+        />
     </div>
 </template>
 
 <style scoped>
-    .text-success { color: var(--success-text); }
-    .text-primary { color: var(--primary-color); }
-
     .couple-page {
         display: flex;
         flex-direction: column;
-        gap: 1.5rem;
+        gap: 1.25rem;
     }
 
-    .page-header {
+    .couple-header {
         display: flex;
+        align-items: center;
         justify-content: space-between;
-        align-items: center;
-        flex-wrap: wrap;
         gap: 1rem;
+        flex-wrap: wrap;
     }
 
-    .header-title-row {
+    .ch-title {
         display: flex;
         align-items: center;
-        gap: 0.75rem;
-        margin-bottom: 0.25rem;
+        gap: 0.9rem;
     }
 
-    .page-header h1 {
-        font-size: 1.75rem;
-        font-weight: 700;
-        letter-spacing: -0.02em;
+    .ch-icon {
+        width: 44px;
+        height: 44px;
+        border-radius: 13px;
+        background: linear-gradient(135deg, rgba(236, 72, 153, 0.22), rgba(244, 63, 94, 0.16));
+        border: 1px solid rgba(236, 72, 153, 0.35);
+        color: #F472B6;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+
+    .ch-title h1 {
         margin: 0;
+        font-size: 1.45rem;
         color: var(--text-primary);
     }
 
-    .couple-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        background: rgba(236, 72, 153, 0.12);
-        color: #EC4899;
-        border: 1px solid rgba(236, 72, 153, 0.25);
-        padding: 3px 10px;
-        border-radius: 99px;
-        font-size: 0.76rem;
-        font-weight: 600;
-    }
-
-    .subtitle {
-        margin: 0;
+    .ch-title p {
+        margin: 2px 0 0;
+        font-size: 0.86rem;
         color: var(--text-secondary);
-        font-size: 0.925rem;
     }
 
-    .header-actions {
+    .migration-banner {
         display: flex;
+        align-items: flex-start;
         gap: 0.75rem;
-        flex-wrap: wrap;
+        padding: 1rem 1.15rem;
+        border-radius: 14px;
+        background: rgba(245, 158, 11, 0.12);
+        border: 1px solid rgba(245, 158, 11, 0.35);
+        color: #F59E0B;
+        font-size: 0.86rem;
     }
 
-    /* === DRAWER DE CONFIGURAÇÃO DE DIVISÃO === */
-    .setup-drawer {
-        background: var(--bg-card);
-        border: 1px solid var(--border-color);
-        border-radius: 16px;
-        padding: 1.5rem;
+    .migration-banner div {
         display: flex;
         flex-direction: column;
-        gap: 1.25rem;
-        box-shadow: var(--shadow-sm);
-    }
-
-    .setup-top {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 1rem;
-    }
-
-    .setup-top h3 {
-        margin: 0 0 0.25rem 0;
-        font-size: 1.05rem;
-    }
-
-    .setup-top p {
-        margin: 0;
-        font-size: 0.825rem;
-        color: var(--text-secondary);
-    }
-
-    .mode-switcher {
-        display: flex;
-        background: var(--bg-elevated);
-        border: 1px solid var(--border-color);
-        padding: 4px;
-        border-radius: 10px;
         gap: 4px;
     }
 
-    .mode-btn {
-        background: transparent;
-        border: none;
+    .migration-banner span {
         color: var(--text-secondary);
-        font-family: inherit;
-        font-size: 0.8rem;
-        font-weight: 600;
-        padding: 0.45rem 0.9rem;
-        border-radius: 7px;
-        cursor: pointer;
     }
 
-    .mode-btn.active {
-        background: var(--primary-color);
-        color: white;
-    }
-
-    .setup-inputs {
+    .onboarding-grid {
         display: grid;
-        grid-template-columns: 1fr 1fr 1fr auto;
-        align-items: flex-end;
-        gap: 1rem;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1.15rem;
     }
 
-    /* === KPIs === */
-    .couple-kpis {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 1.25rem;
-    }
-
-    .kpi-card {
-        background: var(--bg-card);
-        border: 1px solid var(--border-color);
-        border-radius: 16px;
-        padding: 1.4rem 1.5rem;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        gap: 0.65rem;
-        box-shadow: var(--shadow-sm);
-    }
-
-    .kpi-card.highlight {
-        background: var(--card-highlight-bg);
-        border-color: var(--card-highlight-border);
-    }
-
-    .kpi-top {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-    }
-
-    .kpi-label {
-        font-size: 0.825rem;
-        font-weight: 600;
-        color: var(--text-secondary);
-    }
-
-    .split-tag {
-        font-size: 0.7rem;
-        font-weight: 600;
-        padding: 2px 8px;
-        border-radius: 6px;
-        background: var(--primary-subtle);
-        color: var(--primary-color);
-    }
-
-    .kpi-val {
-        font-size: 1.85rem;
-        font-weight: 800;
-        letter-spacing: -0.03em;
-        font-feature-settings: "tnum";
-    }
-
-    .quota-bar {
-        width: 100%;
-        height: 7px;
-        background: #EC4899;
-        border-radius: 99px;
-        overflow: hidden;
-    }
-
-    .quota-user {
-        height: 100%;
-        background: var(--primary-color);
-    }
-
-    .quota-legend {
-        display: flex;
-        justify-content: space-between;
-        font-size: 0.75rem;
-        color: var(--text-secondary);
-    }
-
-    .paid-comparison {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        background: var(--bg-elevated);
-        border: 1px solid var(--border-color);
-        border-radius: 12px;
-        padding: 0.75rem 1rem;
-    }
-
-    .paid-person {
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-    }
-
-    .p-name {
-        font-size: 0.72rem;
-        color: var(--text-muted);
-    }
-
-    .p-val {
-        font-size: 1.05rem;
-        font-weight: 700;
-        font-feature-settings: "tnum";
-    }
-
-    .paid-divider {
-        width: 1px;
-        height: 28px;
-        background: var(--border-color);
-    }
-
-    .kpi-helper {
-        font-size: 0.78rem;
-        color: var(--text-secondary);
-        line-height: 1.4;
-    }
-
-    /* === GRID PRINCIPAL === */
-    .couple-main-grid {
-        display: grid;
-        grid-template-columns: 1.5fr 1fr;
-        gap: 1.25rem;
-        align-items: start;
-    }
-
-    .shared-list-card,
-    .couple-goals-card {
+    .couple-card {
         background: var(--bg-card);
         border: 1px solid var(--border-color);
         border-radius: 16px;
         padding: 1.5rem;
-        box-shadow: var(--shadow-sm);
-    }
-
-    .card-header {
         display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 1.25rem;
+        flex-direction: column;
+        gap: 0.9rem;
     }
 
-    .card-header h3 {
-        margin: 0;
-        font-size: 1.05rem;
-        font-weight: 700;
-    }
-
-    .count-pill {
-        font-size: 0.75rem;
-        font-weight: 600;
-        color: var(--text-secondary);
-        background: var(--bg-elevated);
-        padding: 2px 9px;
+    .card-badge {
+        align-self: flex-start;
+        padding: 3px 10px;
         border-radius: 99px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        background: rgba(236, 72, 153, 0.14);
+        color: #F472B6;
     }
 
-    .shared-rows {
+    .card-badge.alt {
+        background: rgba(99, 102, 241, 0.14);
+        color: var(--primary-color);
+    }
+
+    .couple-card h2 {
+        margin: 0;
+        font-size: 1.15rem;
+        color: var(--text-primary);
+    }
+
+    .card-desc {
+        margin: 0;
+        font-size: 0.86rem;
+        color: var(--text-secondary);
+        line-height: 1.45;
+    }
+
+    .code-box {
+        background: var(--bg-elevated);
+        border: 1px dashed rgba(236, 72, 153, 0.45);
+        border-radius: 13px;
+        padding: 1rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.6rem;
+    }
+
+    .code-label {
+        font-size: 0.72rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--text-muted);
+    }
+
+    .code-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+    }
+
+    .invite-code {
+        font-size: 1.6rem;
+        letter-spacing: 0.12em;
+        color: #F472B6;
+        font-feature-settings: "tnum";
+    }
+
+    .btn-copy {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0.5rem 0.85rem;
+        border-radius: 9px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-card);
+        color: var(--text-primary);
+        font-family: inherit;
+        font-size: 0.8rem;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .code-hint {
+        margin: 0;
+        font-size: 0.78rem;
+        color: var(--text-secondary);
+    }
+
+    .btn-link-danger {
+        align-self: flex-start;
+        background: transparent;
+        border: none;
+        padding: 0;
+        color: var(--danger-color);
+        font-family: inherit;
+        font-size: 0.78rem;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .accept-form {
         display: flex;
         flex-direction: column;
         gap: 0.75rem;
     }
 
-    .shared-row {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        padding: 0.9rem 1rem;
-        border-radius: 12px;
-        background: var(--bg-elevated);
+    .code-input {
+        padding: 0.78rem 1rem;
+        border-radius: 11px;
         border: 1px solid var(--border-color);
+        background: var(--bg-elevated);
+        color: var(--text-primary);
+        font-family: inherit;
+        font-size: 1rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
     }
 
-    .row-left {
-        display: flex;
-        align-items: center;
-        gap: 0.85rem;
+    .code-input:focus {
+        outline: none;
+        border-color: #EC4899;
     }
 
-    .payer-avatar {
-        width: 36px;
-        height: 36px;
-        border-radius: 10px;
-        display: flex;
+    .privacy-note {
+        font-size: 0.78rem;
+        color: var(--text-muted);
+        line-height: 1.45;
+        padding-top: 0.4rem;
+        border-top: 1px solid var(--border-color);
+    }
+
+    .btn-couple-primary {
+        display: inline-flex;
         align-items: center;
         justify-content: center;
+        gap: 7px;
+        padding: 0.72rem 1.15rem;
+        border-radius: 11px;
+        border: none;
+        background: linear-gradient(135deg, #EC4899, #F43F5E);
+        color: #FFFFFF;
+        font-family: inherit;
+        font-size: 0.86rem;
         font-weight: 700;
-        font-size: 0.875rem;
-        color: white;
+        cursor: pointer;
+        transition: opacity 0.15s ease, transform 0.12s ease;
     }
 
-    .payer-avatar.is-user {
-        background: var(--primary-color);
+    .btn-couple-primary:hover:not(:disabled) {
+        opacity: 0.94;
+        transform: translateY(-1px);
     }
 
-    .payer-avatar.is-partner {
-        background: #EC4899;
+    .btn-couple-primary:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
     }
 
-    .row-info {
+    .btn-couple-primary.full {
+        width: 100%;
+    }
+
+    .btn-couple-outline {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 0.68rem 1.05rem;
+        border-radius: 11px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-card);
+        color: var(--text-primary);
+        font-family: inherit;
+        font-size: 0.84rem;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .connected-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        flex-wrap: wrap;
+        padding: 1rem 1.25rem;
+        border-radius: 15px;
+        background: var(--bg-card);
+        border: 1px solid rgba(236, 72, 153, 0.3);
+    }
+
+    .cb-left {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+    }
+
+    .cb-status-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #10B981;
+        box-shadow: 0 0 10px rgba(16, 185, 129, 0.7);
+        flex-shrink: 0;
+    }
+
+    .cb-left div {
         display: flex;
         flex-direction: column;
         gap: 2px;
     }
 
-    .row-title {
+    .cb-left strong {
+        color: var(--text-primary);
+        font-size: 0.94rem;
+    }
+
+    .cb-left span {
+        color: var(--text-secondary);
+        font-size: 0.8rem;
+    }
+
+    .cb-right {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+        flex-wrap: wrap;
+    }
+
+    .split-toggle {
+        display: inline-flex;
+        padding: 3px;
+        border-radius: 10px;
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-color);
+        gap: 3px;
+    }
+
+    .split-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 0.38rem 0.7rem;
+        border-radius: 7px;
+        border: none;
+        background: transparent;
+        color: var(--text-secondary);
+        font-family: inherit;
+        font-size: 0.76rem;
         font-weight: 600;
-        font-size: 0.925rem;
+        cursor: pointer;
+    }
+
+    .split-btn.active {
+        background: var(--bg-card);
         color: var(--text-primary);
     }
 
-    .row-meta {
-        font-size: 0.76rem;
-        color: var(--text-secondary);
-    }
-
-    .row-right {
-        display: flex;
+    .btn-unlink {
+        display: inline-flex;
         align-items: center;
-        gap: 1rem;
+        gap: 5px;
+        padding: 0.46rem 0.78rem;
+        border-radius: 9px;
+        border: 1px solid rgba(239, 68, 68, 0.3);
+        background: rgba(239, 68, 68, 0.08);
+        color: var(--danger-color);
+        font-family: inherit;
+        font-size: 0.78rem;
+        font-weight: 600;
+        cursor: pointer;
     }
 
-    .row-amounts {
+    .couple-kpis {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0.9rem;
+    }
+
+    .kpi-box {
+        background: var(--bg-card);
+        border: 1px solid var(--border-color);
+        border-radius: 14px;
+        padding: 1.05rem 1.15rem;
         display: flex;
         flex-direction: column;
-        align-items: flex-end;
+        gap: 4px;
     }
 
-    .total-amt {
-        font-weight: 700;
-        font-size: 0.95rem;
+    .kpi-box.highlight {
+        border-color: rgba(236, 72, 153, 0.35);
+        background: linear-gradient(135deg, rgba(236, 72, 153, 0.08), var(--bg-card));
+    }
+
+    .kpi-label {
+        font-size: 0.74rem;
+        font-weight: 600;
+        color: var(--text-secondary);
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .kpi-value {
+        font-size: 1.25rem;
+        font-weight: 800;
+        color: var(--text-primary);
         font-feature-settings: "tnum";
     }
 
-    .your-share {
-        font-size: 0.72rem;
+    .kpi-sub {
+        font-size: 0.74rem;
         color: var(--text-muted);
     }
 
-    .del-btn {
-        background: transparent;
-        border: none;
-        color: var(--text-muted);
-        cursor: pointer;
-        padding: 6px;
-        border-radius: 7px;
-    }
-
-    .del-btn:hover {
-        background: var(--danger-bg);
-        color: var(--danger-color);
-    }
-
-    /* Metas a Dois */
-    .header-with-icon {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-    }
-
-    .primary-icon { color: var(--primary-color); }
-
-    .c-goals-list {
-        display: flex;
-        flex-direction: column;
-        gap: 1.1rem;
-        margin-bottom: 1.5rem;
-    }
-
-    .c-goal-item {
-        background: var(--bg-elevated);
-        border: 1px solid var(--border-color);
-        border-radius: 12px;
-        padding: 1rem;
-        display: flex;
-        flex-direction: column;
-        gap: 0.45rem;
-    }
-
-    .cg-top {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-    }
-
-    .cg-title {
-        font-weight: 600;
-        font-size: 0.9rem;
-    }
-
-    .cg-pct {
-        font-size: 0.75rem;
-        font-weight: 700;
-        color: var(--primary-color);
-        background: var(--primary-subtle);
-        padding: 2px 7px;
-        border-radius: 99px;
-    }
-
-    .cg-values {
-        display: flex;
-        align-items: baseline;
-        gap: 0.35rem;
-        font-size: 0.85rem;
-    }
-
-    .cg-values span { color: var(--text-muted); font-size: 0.78rem; }
-
-    .cg-bar {
-        width: 100%;
-        height: 7px;
-        background: var(--bg-card);
-        border-radius: 99px;
-        overflow: hidden;
-    }
-
-    .cg-fill {
-        height: 100%;
-        background: linear-gradient(90deg, var(--primary-color), #EC4899);
-        border-radius: 99px;
-    }
-
-    .couple-ai-box {
-        display: flex;
-        align-items: flex-start;
-        gap: 0.65rem;
-        background: var(--primary-subtle);
-        border: 1px solid rgba(99, 102, 241, 0.25);
-        border-radius: 12px;
-        padding: 0.9rem 1rem;
-    }
-
-    .sparkle-icon {
-        color: var(--primary-color);
-        flex-shrink: 0;
-        margin-top: 2px;
-    }
-
-    .couple-ai-box p {
-        margin: 0;
-        font-size: 0.78rem;
-        line-height: 1.45;
-        color: var(--text-secondary);
-    }
-
-    /* Modal */
-    .modal-overlay {
-        position: fixed;
-        inset: 0;
-        background: rgba(0, 0, 0, 0.65);
-        backdrop-filter: blur(4px);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        z-index: 9999;
-        padding: 1rem;
-    }
-
-    .modal-content {
+    .couple-list-card {
         background: var(--bg-card);
         border: 1px solid var(--border-color);
         border-radius: 16px;
-        padding: 1.75rem;
-        width: 100%;
-        max-width: 460px;
-    }
-
-    .modal-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 1.25rem;
-    }
-
-    .modal-header h3 { margin: 0; }
-
-    .close-btn {
-        background: transparent;
-        border: none;
-        color: var(--text-secondary);
-        cursor: pointer;
-    }
-
-    .modal-form {
+        padding: 1.25rem;
         display: flex;
         flex-direction: column;
-        gap: 1rem;
+        gap: 0.9rem;
     }
 
-    .form-row-2 {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 0.85rem;
+    .clc-header h3 {
+        margin: 0;
+        font-size: 1rem;
+        color: var(--text-primary);
     }
 
-    .modal-actions {
+    .clc-hint {
+        font-size: 0.78rem;
+        color: var(--text-muted);
+    }
+
+    .clc-empty {
+        padding: 2rem 1rem;
+        text-align: center;
+        color: var(--text-secondary);
+        font-size: 0.86rem;
+    }
+
+    .clc-rows {
         display: flex;
-        justify-content: flex-end;
-        gap: 0.75rem;
-        margin-top: 0.75rem;
+        flex-direction: column;
+    }
+
+    .clc-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.78rem 0;
+        border-bottom: 1px solid var(--border-color);
+    }
+
+    .clc-row:last-child {
+        border-bottom: none;
+    }
+
+    .clc-info {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .clc-info strong {
+        font-size: 0.9rem;
+        color: var(--text-primary);
+    }
+
+    .clc-meta {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+    }
+
+    .clc-pill {
+        font-size: 0.7rem;
+        font-weight: 600;
+        padding: 2px 7px;
+        border-radius: 99px;
+        background: var(--bg-elevated);
+        color: var(--text-secondary);
+    }
+
+    .clc-pill.payer {
+        background: rgba(99, 102, 241, 0.14);
+        color: var(--primary-color);
+    }
+
+    .clc-pill.origin {
+        background: rgba(236, 72, 153, 0.14);
+        color: #F472B6;
+    }
+
+    .clc-date {
+        font-size: 0.74rem;
+        color: var(--text-muted);
+    }
+
+    .clc-val {
+        font-size: 0.95rem;
+        color: var(--text-primary);
+        font-feature-settings: "tnum";
+        white-space: nowrap;
     }
 
     @media (max-width: 960px) {
-        .couple-kpis,
-        .couple-main-grid,
-        .setup-inputs,
-        .form-row-2 {
-            grid-template-columns: minmax(0, 1fr);
+        .onboarding-grid {
+            grid-template-columns: 1fr;
+        }
+        .couple-kpis {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
         }
     }
 
-    @media (max-width: 640px) {
-        .page-header h1 {
-            font-size: 1.4rem;
-        }
-        .header-actions {
-            width: 100%;
-            flex-wrap: wrap;
-        }
-        .header-actions button {
-            flex: 1 1 140px;
-        }
-        .mode-switcher {
-            width: 100%;
-            flex-wrap: wrap;
-        }
-        .mode-btn {
-            flex: 1;
-        }
-        .couple-card,
-        .setup-drawer {
-            padding: 1.15rem;
-            min-width: 0;
-            overflow: hidden;
+    @media (max-width: 540px) {
+        .couple-kpis {
+            grid-template-columns: 1fr;
         }
     }
 </style>

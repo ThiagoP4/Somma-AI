@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { supabase } from '../services/supabase';
 import { useProfileStore } from './useProfileStore';
+import { useCoupleStore } from './useCoupleStore';
 
 export interface FinanceIncomeRow {
     idIncome?: number;
@@ -105,34 +106,74 @@ export const useFinanceStore = defineStore('finance', {
                     await this.syncDueSubscriptionsToRecords();
                 }
 
+                const coupleStore = useCoupleStore();
                 const startOfMonth = new Date(options.year, options.month, 1).toISOString().split('T')[0];
                 const endOfMonth = new Date(options.year, options.month + 1, 0).toISOString().split('T')[0];
 
-                const { data: incomes } = await supabase
+                let incQuery = supabase
                     .from('fin_income')
-                    .select('title, value, date')
+                    .select('title, value, date, user_id, couple_id, include_in_personal')
                     .gte('date', startOfMonth)
                     .lte('date', endOfMonth)
-                    .order('date', { ascending: false })
-                    .eq('user_id', profileStore.userId);
+                    .order('date', { ascending: false });
 
-                this.monthIncomes = (incomes || []) as FinanceIncomeRow[];
+                if (coupleStore.isCoupleMode && coupleStore.activeCoupleId) {
+                    incQuery = incQuery.eq('couple_id', coupleStore.activeCoupleId);
+                } else {
+                    incQuery = incQuery.eq('user_id', profileStore.userId);
+                }
+
+                let { data: incomes, error: incErr } = await incQuery;
+                if (incErr && coupleStore.isCoupleColumnMissingError(incErr)) {
+                    const retry = await supabase
+                        .from('fin_income')
+                        .select('title, value, date')
+                        .gte('date', startOfMonth)
+                        .lte('date', endOfMonth)
+                        .order('date', { ascending: false })
+                        .eq('user_id', profileStore.userId);
+                    incomes = retry.data as any;
+                }
+
+                this.monthIncomes = ((incomes || []) as any[])
+                    .filter((row) => coupleStore.matchesCurrentWorkspace(row, profileStore.userId)) as FinanceIncomeRow[];
 
                 let expQuery = supabase
                     .from('fin_installment')
                     .select(
-                        'idInstallment, installmentNumber, value, dueDate, paid, fin_purchase!inner(title, total_installments, payment_id, usr_payment(id_payment, nickname, bank_name, method_type, closing_day), fin_category(description, color))'
+                        'idInstallment, installmentNumber, value, dueDate, paid, fin_purchase!inner(title, total_installments, payment_id, user_id, couple_id, include_in_personal, usr_payment(id_payment, nickname, bank_name, method_type, closing_day), fin_category(description, color))'
                     )
                     .gte('dueDate', startOfMonth)
                     .lte('dueDate', endOfMonth)
                     .order('dueDate', { ascending: false });
 
+                if (coupleStore.isCoupleMode && coupleStore.activeCoupleId) {
+                    expQuery = expQuery.eq('fin_purchase.couple_id', coupleStore.activeCoupleId);
+                }
+
                 if (options.filterMode === 'invoice' && options.selectedCardIds && options.selectedCardIds.length > 0) {
                     expQuery = expQuery.in('fin_purchase.payment_id', options.selectedCardIds);
                 }
 
-                const { data: expenses } = await expQuery;
-                this.monthInstallments = (expenses || []) as FinanceInstallmentRow[];
+                let { data: expenses, error: expErr } = await expQuery;
+                if (expErr && coupleStore.isCoupleColumnMissingError(expErr)) {
+                    let fallbackExp = supabase
+                        .from('fin_installment')
+                        .select(
+                            'idInstallment, installmentNumber, value, dueDate, paid, fin_purchase!inner(title, total_installments, payment_id, usr_payment(id_payment, nickname, bank_name, method_type, closing_day), fin_category(description, color))'
+                        )
+                        .gte('dueDate', startOfMonth)
+                        .lte('dueDate', endOfMonth)
+                        .order('dueDate', { ascending: false });
+                    if (options.filterMode === 'invoice' && options.selectedCardIds && options.selectedCardIds.length > 0) {
+                        fallbackExp = fallbackExp.in('fin_purchase.payment_id', options.selectedCardIds);
+                    }
+                    const retry = await fallbackExp;
+                    expenses = retry.data as any;
+                }
+
+                this.monthInstallments = ((expenses || []) as any[])
+                    .filter((row) => coupleStore.matchesCurrentWorkspace(row.fin_purchase, profileStore.userId)) as FinanceInstallmentRow[];
             } finally {
                 this.isLoadingMonth = false;
             }
@@ -145,14 +186,25 @@ export const useFinanceStore = defineStore('finance', {
             }
             if (!profileStore.userId) return [];
 
-            const { data } = await supabase
+            const coupleStore = useCoupleStore();
+            let subQuery = supabase
                 .from('opt_subscription')
                 .select('*')
-                .eq('user_id', profileStore.userId)
                 .order('created_at', { ascending: false });
 
-            this.subscriptions = (data || []) as SubscriptionRow[];
-            await this.syncDueSubscriptionsToRecords();
+            if (coupleStore.isCoupleMode && coupleStore.activeCoupleId) {
+                subQuery = subQuery.eq('couple_id', coupleStore.activeCoupleId);
+            } else {
+                subQuery = subQuery.eq('user_id', profileStore.userId);
+            }
+
+            const { data } = await subQuery;
+
+            this.subscriptions = ((data || []) as any[])
+                .filter((row) => coupleStore.matchesCurrentWorkspace(row, profileStore.userId)) as SubscriptionRow[];
+            if (!coupleStore.isCoupleMode) {
+                await this.syncDueSubscriptionsToRecords();
+            }
             return this.subscriptions;
         },
 

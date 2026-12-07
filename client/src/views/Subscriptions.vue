@@ -1,5 +1,5 @@
 <script setup lang="ts">
-    import { ref, computed, onMounted } from 'vue';
+    import { ref, computed, onMounted, watch } from 'vue';
     import {
         PhArrowsClockwise, PhPlus, PhCalendarCheck, PhCreditCard,
         PhPause, PhPlay, PhTrash, PhPencilSimple, PhX, PhTrendUp, PhSparkle
@@ -8,6 +8,7 @@
     import { supabase } from '../services/supabase';
     import { useProfileStore } from '../stores/useProfileStore';
     import { useFinanceStore, type SubscriptionRow } from '../stores/useFinanceStore';
+    import { useCoupleStore } from '../stores/useCoupleStore';
     import { useAlertStore } from '../stores/useAlertStore';
     import ConfirmModal from '../components/ConfirmModal.vue';
 
@@ -25,6 +26,7 @@
 
     const profileStore = useProfileStore();
     const financeStore = useFinanceStore();
+    const coupleStore = useCoupleStore();
     const { myCards } = storeToRefs(profileStore);
     const { showAlert } = useAlertStore();
 
@@ -111,6 +113,10 @@
             await profileStore.fetchProfileData();
         }
         await fetchSubscriptions();
+    });
+
+    watch(() => coupleStore.workspaceVersion, () => {
+        fetchSubscriptions();
     });
 
     const activeSubscriptions = computed(() => subscriptions.value.filter(s => s.active));
@@ -212,15 +218,28 @@
                 await financeStore.fetchSubscriptions();
                 showAlert('Assinatura atualizada com sucesso!', 'success');
             } else {
-                const { data, error } = await supabase
+                const insertRow: Record<string, any> = {
+                    ...payload,
+                    active: true,
+                    user_id: profileStore.userId,
+                    ...coupleStore.getInsertWorkspacePayload(false)
+                };
+                let { data, error } = await supabase
                     .from('opt_subscription')
-                    .insert({
-                        ...payload,
-                        active: true,
-                        user_id: profileStore.userId
-                    })
+                    .insert(insertRow)
                     .select()
                     .single();
+                if (error && coupleStore.isCoupleColumnMissingError(error)) {
+                    delete insertRow.couple_id;
+                    delete insertRow.include_in_personal;
+                    const retry = await supabase
+                        .from('opt_subscription')
+                        .insert(insertRow)
+                        .select()
+                        .single();
+                    data = retry.data;
+                    error = retry.error;
+                }
                 if (error) throw error;
 
                 if (data) {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
     import { ref, computed } from 'vue';
     import { 
-        PhX, PhMoon, PhSun, PhHeart, 
+        PhX, PhMoon, PhSun, PhHeart, PhUser,
         PhArrowsClockwise, PhGear, PhQuestion, PhInfo, PhSignOut,
         PhHouse, PhListDashes, PhTrendUp, PhSparkle, PhChartBar, PhDeviceMobile, PhDownloadSimple
     } from '@phosphor-icons/vue';
@@ -10,6 +10,7 @@
     import { supabase } from '../services/supabase';
     import { isBiometricEnabled } from '../services/biometricAuth';
     import { useProfileStore } from '../stores/useProfileStore';
+    import { useCoupleStore } from '../stores/useCoupleStore';
     import { useAppDownload } from '../composables/useAppDownload';
     import logoUrl from '../assets/somma-logo.svg';
 
@@ -22,7 +23,9 @@
     const route = useRoute();
 
     const profileStore = useProfileStore();
+    const coupleStore = useCoupleStore();
     const { userName, avatarUrl } = storeToRefs(profileStore);
+    const { hasActiveCouple, isCoupleMode, partnerFirstName } = storeToRefs(coupleStore);
     const { isAndroidWeb, latestVersion, apkDownloadUrl } = useAppDownload();
 
     const navigateTo = (path: string) => {
@@ -123,6 +126,31 @@
             <button class="close-btn mobile-only" @click="emit('close')" title="Fechar menu" aria-label="Fechar menu">
                 <PhX size="20" />
             </button>
+        </div>
+
+        <!-- Switcher de Ambiente (Pessoal vs. Casal) — só aparece quando há vínculo ativo -->
+        <div v-if="hasActiveCouple" class="workspace-switcher-wrap">
+            <div class="workspace-switcher" role="group" aria-label="Alternar ambiente Pessoal ou Casal">
+                <button
+                    type="button"
+                    class="ws-btn"
+                    :class="{ active: !isCoupleMode }"
+                    @click="coupleStore.setWorkspace('personal')"
+                >
+                    <PhUser size="14" :weight="!isCoupleMode ? 'fill' : 'regular'" />
+                    <span>Pessoal</span>
+                </button>
+                <button
+                    type="button"
+                    class="ws-btn is-couple"
+                    :class="{ active: isCoupleMode }"
+                    @click="coupleStore.setWorkspace('couple')"
+                    :title="`Ambiente isolado com ${partnerFirstName}`"
+                >
+                    <PhHeart size="14" :weight="isCoupleMode ? 'fill' : 'regular'" />
+                    <span>Casal</span>
+                </button>
+            </div>
         </div>
 
         <!-- Navegação Scrollável -->
@@ -373,6 +401,53 @@
     }
 
     /* === ÁREA DE NAVEGAÇÃO === */
+    .workspace-switcher-wrap {
+        padding: 0.75rem 0.85rem 0.15rem;
+    }
+
+    .workspace-switcher {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 4px;
+        padding: 3px;
+        border-radius: 11px;
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-color);
+    }
+
+    .ws-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 0.46rem 0.55rem;
+        border-radius: 8px;
+        border: none;
+        background: transparent;
+        color: var(--text-secondary);
+        font-family: inherit;
+        font-size: 0.78rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.16s ease;
+    }
+
+    .ws-btn:hover {
+        color: var(--text-primary);
+    }
+
+    .ws-btn.active {
+        background: var(--bg-card);
+        color: var(--text-primary);
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+    }
+
+    .ws-btn.is-couple.active {
+        background: linear-gradient(135deg, rgba(236, 72, 153, 0.2), rgba(244, 63, 94, 0.16));
+        color: #F472B6;
+        border: 1px solid rgba(236, 72, 153, 0.35);
+    }
+
     .sidebar-scroll {
         flex: 1;
         overflow-y: auto;

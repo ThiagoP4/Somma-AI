@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { supabase } from '../services/supabase';
 import { useProfileStore } from './useProfileStore';
+import { useCoupleStore } from './useCoupleStore';
 
 export type AssetClass = 'ACAO' | 'FII' | 'ETF' | 'CRIPTO' | 'BDR';
 
@@ -31,6 +32,7 @@ export const useAssetsStore = defineStore('variableAssets', () => {
     const isSyncingQuotes = ref(false);
 
     const profileStore = useProfileStore();
+    const coupleStore = useCoupleStore();
 
     const getLocalAssetsStorageKey = () =>
         profileStore.userId ? `somma_variable_assets_${profileStore.userId}` : 'somma_variable_assets_guest';
@@ -252,15 +254,24 @@ export const useAssetsStore = defineStore('variableAssets', () => {
         try {
             if (!profileStore.userId) await profileStore.fetchProfileData();
 
-            const { data, error } = await supabase
+            let query = supabase
                 .from('fin_piggybank')
                 .select('*')
-                .eq('user_id', profileStore.userId)
                 .order('created_at', { ascending: true });
+
+            if (coupleStore.isCoupleMode && coupleStore.activeCoupleId) {
+                query = query.eq('couple_id', coupleStore.activeCoupleId);
+            } else {
+                query = query.eq('user_id', profileStore.userId);
+            }
+
+            const { data, error } = await query;
 
             if (error) throw error;
 
-            const allRows = data || [];
+            const allRows = (data || []).filter((row: any) =>
+                coupleStore.matchesCurrentWorkspace(row, profileStore.userId)
+            );
             const cloudAssets: VariableAsset[] = [];
 
             for (const row of allRows) {
@@ -398,12 +409,27 @@ export const useAssetsStore = defineStore('variableAssets', () => {
         };
 
         if (profileStore.userId) {
-            const rowPayload = encodeAssetToPiggyRow(cleanPayload, profileStore.userId);
-            const { data, error } = await supabase
+            const rowPayload: Record<string, any> = {
+                ...encodeAssetToPiggyRow(cleanPayload, profileStore.userId),
+                ...coupleStore.getInsertWorkspacePayload(false)
+            };
+            let { data, error } = await supabase
                 .from('fin_piggybank')
                 .insert([rowPayload])
                 .select()
                 .single();
+
+            if (error && coupleStore.isCoupleColumnMissingError(error)) {
+                delete rowPayload.couple_id;
+                delete rowPayload.include_in_personal;
+                const retry = await supabase
+                    .from('fin_piggybank')
+                    .insert([rowPayload])
+                    .select()
+                    .single();
+                data = retry.data;
+                error = retry.error;
+            }
 
             if (error) throw error;
             const created = decodePiggyRowToAsset(data);

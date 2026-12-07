@@ -3,19 +3,22 @@
     import { useRoute } from 'vue-router';
     import {
         PhCalendarBlank, PhCaretDown, PhCaretLeft, PhCaretRight, PhCreditCard,
-        PhList, PhSparkle, PhEye, PhEyeSlash
+        PhList, PhSparkle, PhEye, PhEyeSlash, PhHeart
     } from '@phosphor-icons/vue';
     import { storeToRefs } from 'pinia';
     import { onClickOutside } from '@vueuse/core';
     import Sidebar from '../components/Sidebar.vue';
     import { useFilterStore } from '../stores/useFilterStore';
     import { useProfileStore } from '../stores/useProfileStore';
+    import { useCoupleStore } from '../stores/useCoupleStore';
 
     const route = useRoute();
     const isSidebarOpen = ref(false);
 
     const filterStore = useFilterStore();
     const profileStore = useProfileStore();
+    const coupleStore = useCoupleStore();
+    const { isCoupleMode, partnerFirstName } = storeToRefs(coupleStore);
 
     const { selectedMonth, selectedYear, filterMode, selectedCardIds } = storeToRefs(filterStore);
     const {
@@ -79,6 +82,7 @@
             document.body.classList.remove('dark');
         }
         await profileStore.fetchProfileData();
+        await coupleStore.fetchCoupleState();
 
         if (filterMode.value === 'invoice' && selectedCardIds.value.length === 0 && profileStore.creditCards.length > 0) {
             selectedCardIds.value = [profileStore.creditCards[0].id_payment];
@@ -112,6 +116,16 @@
           </button>
           <div class="breadcrumb" aria-label="Localização atual">
             <span class="bc-current">{{ currentSectionLabel }}</span>
+            <button
+              v-if="isCoupleMode"
+              type="button"
+              class="couple-env-pill"
+              @click="coupleStore.setWorkspace('personal')"
+              title="Você está no ambiente isolado do Casal. Clique para voltar ao Pessoal."
+            >
+              <PhHeart size="12" weight="fill" />
+              <span>Casal • {{ partnerFirstName }}</span>
+            </button>
           </div>
         </div>
 
@@ -318,6 +332,28 @@
     .bc-current {
       color: var(--text-primary);
       font-weight: 600;
+    }
+
+    .couple-env-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      margin-left: 6px;
+      padding: 3px 10px;
+      border-radius: 99px;
+      border: 1px solid rgba(236, 72, 153, 0.35);
+      background: rgba(236, 72, 153, 0.14);
+      color: #F472B6;
+      font-family: inherit;
+      font-size: 0.72rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .couple-env-pill:hover {
+      background: rgba(236, 72, 153, 0.22);
+      border-color: rgba(236, 72, 153, 0.55);
     }
 
     .topbar-right {

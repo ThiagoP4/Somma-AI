@@ -2,16 +2,18 @@
 
     import { ref, onMounted, onBeforeUnmount, computed, watch, type PropType } from 'vue';
     import { supabase } from '../services/supabase';
-    import { PhPlus, PhArrowDownLeft, PhArrowUpRight, PhVault, PhCheck, PhCaretDown } from '@phosphor-icons/vue';
+    import { PhPlus, PhArrowDownLeft, PhArrowUpRight, PhVault, PhCheck, PhCaretDown, PhHeart } from '@phosphor-icons/vue';
     import FormLayout from '../layouts/FormLayout.vue';
     import { useAlertStore } from '../stores/useAlertStore';
     import { useProfileStore } from '../stores/useProfileStore';
     import { usePiggybankStore } from '../stores/usePiggybankStore';
+    import { useCoupleStore } from '../stores/useCoupleStore';
     import { POPULAR_BANKS } from '../utils/banks';
 
     const { showAlert } = useAlertStore();
     const profileStore = useProfileStore();
     const piggybankStore = usePiggybankStore();
+    const coupleStore = useCoupleStore();
 
     const props = defineProps({
         transactionData: {
@@ -98,6 +100,9 @@
     const piggyLinkMode = ref<'deposit' | 'link_only'>('deposit');
     const selectedPiggybankId = ref('');
 
+    // Compartilhamento seletivo Pessoal -> Casal (só aparece se houver vínculo ativo no ambiente Pessoal)
+    const shareWithCouple = ref(false);
+
     const selectedPiggybankObj = computed(() =>
         piggybankStore.piggybanks.find((p) => p.id_piggybank === selectedPiggybankId.value) || null
     );
@@ -173,6 +178,7 @@
             categoryId.value = props.transactionData.categoryId;
             paymentId.value = props.transactionData.payment_id || '';
             date.value = (props.transactionData.date || '').split('T')[0];
+            shareWithCouple.value = Boolean(props.transactionData.couple_id);
             if (isIncome.value) {
                 piggyLinkMode.value = 'link_only';
                 if (props.transactionData.piggybank_id) {
@@ -290,12 +296,14 @@
         loading.value = true;
 
         try {
+            const workspaceFields = coupleStore.getInsertWorkspacePayload(shareWithCouple.value);
             const basePayload: any = {
                 title: description.value,
                 value: parseFloat(value.value.toString()),
                 categoryId: categoryId.value || null,
                 date: date.value,
                 user_id: user.id,
+                ...workspaceFields,
             };
 
             const linkedPiggyId = isIncome.value && depositToPiggybank.value && selectedPiggybankId.value
@@ -319,8 +327,8 @@
                         .from('fin_income')
                         .update(payload)
                         .eq('idIncome', props.transactionData.idIncome);
-                    if (error && /piggybank_id/i.test(error.message || '')) {
-                        const { piggybank_id: _omit, ...fallbackPayload } = payload as any;
+                    if (error && (/piggybank_id/i.test(error.message || '') || coupleStore.isCoupleColumnMissingError(error))) {
+                        const { piggybank_id: _omit, couple_id: _c, include_in_personal: _inc, ...fallbackPayload } = payload as any;
                         const retry = await supabase
                             .from('fin_income')
                             .update(fallbackPayload)
@@ -338,15 +346,27 @@
                         );
                     }
                 } else {
-                    const { error: pErr } = await supabase
+                    const purchaseUpdate: Record<string, any> = {
+                        title: payload.title,
+                        categoryId: payload.categoryId,
+                        payment_id: payload.payment_id,
+                        date: payload.date,
+                        couple_id: payload.couple_id,
+                        include_in_personal: payload.include_in_personal,
+                    };
+                    let { error: pErr } = await supabase
                         .from('fin_purchase')
-                        .update({
-                            title: payload.title,
-                            categoryId: payload.categoryId,
-                            payment_id: payload.payment_id,
-                            date: payload.date,
-                        })
+                        .update(purchaseUpdate)
                         .eq('idPurchase', props.transactionData.idPurchase);
+                    if (pErr && coupleStore.isCoupleColumnMissingError(pErr)) {
+                        delete purchaseUpdate.couple_id;
+                        delete purchaseUpdate.include_in_personal;
+                        const retry = await supabase
+                            .from('fin_purchase')
+                            .update(purchaseUpdate)
+                            .eq('idPurchase', props.transactionData.idPurchase);
+                        pErr = retry.error;
+                    }
                     if (pErr) throw pErr;
 
                     if (props.transactionData.idInstallment) {
@@ -365,8 +385,8 @@
                     let { error } = await supabase
                         .from('fin_income')
                         .insert(payload);
-                    if (error && /piggybank_id/i.test(error.message || '')) {
-                        const { piggybank_id: _omit, ...fallbackPayload } = payload as any;
+                    if (error && (/piggybank_id/i.test(error.message || '') || coupleStore.isCoupleColumnMissingError(error))) {
+                        const { piggybank_id: _omit, couple_id: _c, include_in_personal: _inc, ...fallbackPayload } = payload as any;
                         const retry = await supabase.from('fin_income').insert(fallbackPayload);
                         error = retry.error;
                     }
@@ -388,12 +408,23 @@
                         }
                     }
                 } else {
-                    const { data: returnData, error: purchaseError } = await supabase
+                    let { data: returnData, error: purchaseError } = await supabase
                         .from('fin_purchase')
                         .insert(payload)
                         .select('idPurchase')
                         .single();
+                    if (purchaseError && coupleStore.isCoupleColumnMissingError(purchaseError)) {
+                        const { couple_id: _c, include_in_personal: _inc, ...fallbackPayload } = payload as any;
+                        const retry = await supabase
+                            .from('fin_purchase')
+                            .insert(fallbackPayload)
+                            .select('idPurchase')
+                            .single();
+                        returnData = retry.data;
+                        purchaseError = retry.error;
+                    }
                     if (purchaseError) throw purchaseError;
+                    if (!returnData) throw new Error('Falha ao registrar a compra.');
 
                     const idCompraGerada = returnData.idPurchase;
                     const totalValuesToDivide = payload.value;
@@ -841,6 +872,28 @@
                         </strong>
                     </div>
                 </div>
+            </div>
+
+            <!-- 7B. COMPARTILHAR NO MODO CASAL (só aparece se tiver vínculo ativo e estiver no Pessoal) -->
+            <div class="tx-option-card couple-share-card" v-if="coupleStore.hasActiveCouple && !coupleStore.isCoupleMode">
+                <div class="tx-option-top">
+                    <div class="card-text">
+                        <span class="card-title">
+                            <PhHeart size="15" weight="fill" class="couple-inline-icon" />
+                            Lançar também no Casal?
+                        </span>
+                        <span class="card-subtitle">Aparece aqui com selo Casal e entra no ambiente do Casal</span>
+                    </div>
+                    <label class="switch couple-switch">
+                        <input type="checkbox" v-model="shareWithCouple" />
+                        <span class="slider"></span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="couple-env-notice" v-else-if="coupleStore.isCoupleMode">
+                <PhHeart size="14" weight="fill" />
+                <span>Este lançamento será salvo no ambiente isolado do <strong>Casal</strong>.</span>
             </div>
 
             <!-- 8. BOTÃO CTA PRINCIPAL -->
@@ -1364,6 +1417,32 @@
 
     .tx-option-card.income-card {
         border-color: rgba(16, 185, 129, 0.25);
+    }
+
+    .tx-option-card.couple-share-card {
+        border-color: rgba(236, 72, 153, 0.28);
+    }
+
+    .couple-inline-icon {
+        vertical-align: -2px;
+        margin-right: 4px;
+        color: #EC4899;
+    }
+
+    .couple-switch input:checked + .slider {
+        background-color: #EC4899;
+    }
+
+    .couple-env-notice {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 0.6rem 0.85rem;
+        border-radius: 10px;
+        background: rgba(236, 72, 153, 0.1);
+        border: 1px solid rgba(236, 72, 153, 0.28);
+        color: #F472B6;
+        font-size: 0.78rem;
     }
 
     .tx-option-top {

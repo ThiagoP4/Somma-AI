@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { supabase } from '../services/supabase';
 import { useProfileStore } from './useProfileStore';
+import { useCoupleStore } from './useCoupleStore';
 
 export type YieldIndexer = 'CDI' | 'PREFIXADO' | 'IPCA' | 'SELIC' | 'NONE';
 export type LiquidityType = 'daily' | 'maturity';
@@ -1147,6 +1148,7 @@ export const usePiggybankStore = defineStore('piggybank', () => {
     };
 
     const profileStore = useProfileStore();
+    const coupleStore = useCoupleStore();
 
     const fetchRecentYieldHistory = async () => {
         try {
@@ -1351,14 +1353,23 @@ export const usePiggybankStore = defineStore('piggybank', () => {
 
             await fetchBcbMarketRates();
 
-            const { data, error } = await supabase
+            let query = supabase
                 .from('fin_piggybank')
                 .select('*')
-                .eq('user_id', profileStore.userId)
                 .order('created_at', { ascending: true });
 
+            if (coupleStore.isCoupleMode && coupleStore.activeCoupleId) {
+                query = query.eq('couple_id', coupleStore.activeCoupleId);
+            } else {
+                query = query.eq('user_id', profileStore.userId);
+            }
+
+            const { data, error } = await query;
+
             if (error) throw error;
-            const onlyPiggybanks = (data || []).filter((row: any) => {
+            const onlyPiggybanks = (data || [])
+                .filter((row: any) => coupleStore.matchesCurrentWorkspace(row, profileStore.userId))
+                .filter((row: any) => {
                 const rawTitle = String(row?.title || '').trim();
                 if (rawTitle.startsWith('[ASSET]')) return false;
                 // Caso haja um ativo de renda variável legado sem metadados '|' (ex: "MXRF11" ou "USDT"), deixa para useAssetsStore converter
@@ -1396,17 +1407,32 @@ export const usePiggybankStore = defineStore('piggybank', () => {
 
         try {
             const dbTitle = encodeTitleWithMeta(title, fullMeta);
-            const { data, error } = await supabase
+            const wsPayload = coupleStore.getInsertWorkspacePayload(false);
+            const insertRow: Record<string, any> = {
+                user_id: profileStore.userId,
+                title: dbTitle,
+                target_amount,
+                composes_balance,
+                current_amount: initial_amount,
+                ...wsPayload
+            };
+            let { data, error } = await supabase
                 .from('fin_piggybank')
-                .insert([{
-                    user_id: profileStore.userId,
-                    title: dbTitle,
-                    target_amount,
-                    composes_balance,
-                    current_amount: initial_amount
-                }])
+                .insert([insertRow])
                 .select()
                 .single();
+
+            if (error && coupleStore.isCoupleColumnMissingError(error)) {
+                delete insertRow.couple_id;
+                delete insertRow.include_in_personal;
+                const retry = await supabase
+                    .from('fin_piggybank')
+                    .insert([insertRow])
+                    .select()
+                    .single();
+                data = retry.data;
+                error = retry.error;
+            }
 
             if (error) throw error;
             if (data) {

@@ -1,7 +1,10 @@
 <script setup lang="ts">
     import { computed, ref } from 'vue';
-    import { PhArrowUpRight, PhPencilSimple, PhTrash, PhCheckCircle, PhClock, PhCreditCard, PhReceipt, PhLightning, PhVault, PhCaretDown, PhCheck, PhX } from '@phosphor-icons/vue';
+    import { PhArrowUpRight, PhPencilSimple, PhTrash, PhCheckCircle, PhClock, PhCreditCard, PhReceipt, PhLightning, PhVault, PhCaretDown, PhCheck, PhX, PhHeart } from '@phosphor-icons/vue';
     import ConfirmModal from './ConfirmModal.vue';
+    import { useCoupleStore } from '../stores/useCoupleStore';
+
+    const coupleStore = useCoupleStore();
 
     const props = defineProps<{
         items: any[];
@@ -260,6 +263,14 @@
                                 <span>Histórico • {{ item.yieldHistory.length }} {{ item.yieldHistory.length === 1 ? 'dia' : 'dias' }}</span>
                                 <PhCaretDown size="11" weight="bold" class="yield-caret" />
                             </button>
+                            <span
+                                v-if="!coupleStore.isCoupleMode && item.couple_id"
+                                class="couple-flag-badge"
+                                title="Lançamento compartilhado no ambiente do Casal"
+                            >
+                                <PhHeart size="11" weight="fill" />
+                                Casal
+                            </span>
                             <span class="date-text">{{ toDate(item.date) }}</span>
                         </div>
                     </div>
@@ -640,6 +651,19 @@
 
     .record-block .record-row {
         border-bottom: none;
+    }
+
+    .couple-flag-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 8px;
+        border-radius: 99px;
+        font-size: 0.7rem;
+        font-weight: 700;
+        background: rgba(236, 72, 153, 0.14);
+        color: #F472B6;
+        border: 1px solid rgba(236, 72, 153, 0.32);
     }
 
     .piggy-link-tag,

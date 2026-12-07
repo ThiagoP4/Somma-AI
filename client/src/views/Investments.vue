@@ -1,8 +1,9 @@
 <script setup lang="ts">
-    import { ref, onMounted, computed } from 'vue';
+    import { ref, onMounted, computed, watch } from 'vue';
     import { usePiggybankStore, type Piggybank } from '../stores/usePiggybankStore';
     import { useAssetsStore } from '../stores/useAssetsStore';
     import { useAlertStore } from '../stores/useAlertStore';
+    import { useCoupleStore } from '../stores/useCoupleStore';
     import {
         PhWallet, PhTrendUp, PhPlus, PhTrash, PhPencilSimple, PhArrowDownLeft,
         PhArrowUpRight, PhLockKey, PhArrowsClockwise,
@@ -18,7 +19,16 @@
 
     const piggybankStore = usePiggybankStore();
     const assetsStore = useAssetsStore();
+    const coupleStore = useCoupleStore();
     const { showAlert } = useAlertStore();
+
+    watch(() => coupleStore.workspaceVersion, async () => {
+        await Promise.all([
+            piggybankStore.fetchPiggybanks(),
+            assetsStore.fetchAssets()
+        ]);
+        selectedPiggyId.value = piggybankStore.piggybanks[0]?.id_piggybank || null;
+    });
     const isConfirmingDeletePiggy = ref(false);
     const piggyIdToDelete = ref<string | null>(null);
 

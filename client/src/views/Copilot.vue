@@ -11,6 +11,7 @@
     import { useAssetsStore } from '../stores/useAssetsStore';
     import { useFilterStore } from '../stores/useFilterStore';
     import { useFinanceStore } from '../stores/useFinanceStore';
+    import { useCoupleStore } from '../stores/useCoupleStore';
     import {
         buildZeroKnowledgeDiagnostics,
         extractMentionedPurchaseImpact,
@@ -23,6 +24,7 @@
     const assetsStore = useAssetsStore();
     const filterStore = useFilterStore();
     const financeStore = useFinanceStore();
+    const coupleStore = useCoupleStore();
     const { selectedMonth, selectedYear } = storeToRefs(filterStore);
 
     const categoryTotals = ref<Record<string, number>>({});
@@ -102,22 +104,41 @@
             const startIncomeWindow = new Date(selY, selM - 6, 1).toISOString().split('T')[0];
             const endOfMonth = new Date(selY, selM + 1, 0).toISOString().split('T')[0];
 
-            const { data: allInc } = await supabase
+            let incQ = supabase
                 .from('fin_income')
-                .select('value, date')
+                .select('value, date, user_id, couple_id, include_in_personal')
                 .gte('date', startIncomeWindow)
-                .lte('date', endOfMonth)
-                .eq('user_id', profileStore.userId);
+                .lte('date', endOfMonth);
+
+            if (coupleStore.isCoupleMode && coupleStore.activeCoupleId) {
+                incQ = incQ.eq('couple_id', coupleStore.activeCoupleId);
+            } else {
+                incQ = incQ.eq('user_id', profileStore.userId);
+            }
+
+            const { data: rawInc } = await incQ;
+            const allInc = ((rawInc || []) as any[]).filter(row =>
+                coupleStore.matchesCurrentWorkspace(row, profileStore.userId)
+            );
 
             // Busca uma janela de 7 meses (3 anteriores + atual + 3 futuros) em 1 única consulta
             const startWindow = new Date(selY, selM - 3, 1).toISOString().split('T')[0];
             const endWindow = new Date(selY, selM + 4, 0).toISOString().split('T')[0];
 
-            const { data: allExp } = await supabase
+            let expQ = supabase
                 .from('fin_installment')
-                .select('value, dueDate, installmentNumber, fin_purchase ( payment_id, total_installments, usr_payment ( id_payment, nickname, method_type, closing_day ), fin_category ( description ) )')
+                .select('value, dueDate, installmentNumber, fin_purchase!inner( user_id, couple_id, include_in_personal, payment_id, total_installments, usr_payment ( id_payment, nickname, method_type, closing_day ), fin_category ( description ) )')
                 .gte('dueDate', startWindow)
                 .lte('dueDate', endWindow);
+
+            if (coupleStore.isCoupleMode && coupleStore.activeCoupleId) {
+                expQ = expQ.eq('fin_purchase.couple_id', coupleStore.activeCoupleId);
+            }
+
+            const { data: rawExp } = await expQ;
+            const allExp = ((rawExp || []) as any[]).filter(item =>
+                coupleStore.matchesCurrentWorkspace(item.fin_purchase, profileStore.userId)
+            );
 
             let directTotal = 0;
             let creditCardTotal = 0;
@@ -308,7 +329,7 @@
         }
     };
 
-    watch([selectedMonth, selectedYear], async () => {
+    watch([selectedMonth, selectedYear, () => coupleStore.workspaceVersion], async () => {
         if (profileStore.userId) {
             await loadFinancialContext();
         }

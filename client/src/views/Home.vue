@@ -16,6 +16,7 @@
     import { usePiggybankStore } from "../stores/usePiggybankStore";
     import { useFilterStore } from "../stores/useFilterStore";
     import { useFinanceStore } from "../stores/useFinanceStore";
+    import { useCoupleStore } from "../stores/useCoupleStore";
     import { getCardLimit, setCardLimit } from "../utils/cardLimits";
 
     const router = useRouter();
@@ -23,6 +24,7 @@
     const piggybankStore = usePiggybankStore();
     const filterStore = useFilterStore();
     const financeStore = useFinanceStore();
+    const coupleStore = useCoupleStore();
     const { userName, myCards, creditCards } = storeToRefs(profileStore);
     const { selectedMonth, selectedYear, filterMode, selectedCardIds } = storeToRefs(filterStore);
 
@@ -293,7 +295,7 @@
         }
     };
 
-    watch([selectedMonth, selectedYear, filterMode, selectedCardIds], async () => {
+    watch([selectedMonth, selectedYear, filterMode, selectedCardIds, () => coupleStore.workspaceVersion], async () => {
         await fetchFinancialSummary();
     }, { deep: true });
 

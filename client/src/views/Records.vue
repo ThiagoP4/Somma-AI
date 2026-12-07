@@ -17,12 +17,14 @@
     import { useProfileStore } from '../stores/useProfileStore';
     import { useFinanceStore } from '../stores/useFinanceStore';
     import { usePiggybankStore } from '../stores/usePiggybankStore';
+    import { useCoupleStore } from '../stores/useCoupleStore';
     import { storeToRefs } from 'pinia';
 
     const { showAlert } = useAlertStore();
     const profileStore = useProfileStore();
     const financeStore = useFinanceStore();
     const piggybankStore = usePiggybankStore();
+    const coupleStore = useCoupleStore();
 
     interface Registry {
         idPurchase?: number;
@@ -346,7 +348,11 @@
                     yieldsByPiggy.get(pid)!.push(yr);
                 }
 
-                registries.value = (data || []).map((inc: any) => {
+                const filteredIncomes = (data || []).filter((inc: any) =>
+                    coupleStore.matchesCurrentWorkspace(inc, profileStore.userId)
+                );
+
+                registries.value = filteredIncomes.map((inc: any) => {
                     const isYieldEntry = /rendimento|provento/i.test(String(inc.title || ''))
                         || /rendimento|provento/i.test(String(inc.fin_category?.description || ''));
 
@@ -399,6 +405,9 @@
                         total_installments,
                         categoryId,
                         payment_id,
+                        user_id,
+                        couple_id,
+                        include_in_personal,
                         usr_payment(nickname, bank_name, method_type, closing_day),
                         fin_category(description, color)
                     )
@@ -416,7 +425,9 @@
                 const { data, error } = await query.order('dueDate', { ascending: false });
                 if (error) throw error;
 
-                let result = (data || []).map((item: any) => {
+                let result = (data || [])
+                    .filter((item: any) => coupleStore.matchesCurrentWorkspace(item.fin_purchase, profileStore.userId))
+                    .map((item: any) => {
                     const isMulti = Number(item.fin_purchase.total_installments) > 1;
                     const installmentBadge = isMulti
                         ? `${item.installmentNumber}/${item.fin_purchase.total_installments}x`
@@ -432,6 +443,8 @@
                         value: item.value,
                         date: item.dueDate,
                         paid: item.paid,
+                        couple_id: item.fin_purchase.couple_id || null,
+                        include_in_personal: item.fin_purchase.include_in_personal ?? true,
                         fin_category: item.fin_purchase.fin_category,
                         categoryId: item.fin_purchase.categoryId,
                         payment_id: item.fin_purchase.payment_id,
@@ -498,6 +511,11 @@
     };
 
     onMounted(() => {
+        fetchCategories();
+        fetchRegistries();
+    });
+
+    watch(() => coupleStore.workspaceVersion, () => {
         fetchCategories();
         fetchRegistries();
     });
