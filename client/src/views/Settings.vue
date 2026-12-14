@@ -1,12 +1,13 @@
 <script setup lang="ts">
     import { ref, onMounted } from 'vue';
     import {
-        PhPalette, PhDatabase,
+        PhPalette, PhDatabase, PhShieldCheck,
         PhFloppyDisk, PhDownloadSimple, PhTrash, PhFingerprint
     } from '@phosphor-icons/vue';
     import { useFinanceStore } from '../stores/useFinanceStore';
     import { useAlertStore } from '../stores/useAlertStore';
     import CustomSelect from '../components/ui/CustomSelect.vue';
+    import StorageModeSelector from '../components/StorageModeSelector.vue';
     import {
         isBiometricSupported,
         getBiometricConfig,
@@ -306,6 +307,20 @@
                     </div>
                 </div>
             </section>
+            <!-- CARD FULL-WIDTH: ONDE SEUS DADOS FICAM SALVOS (CLOUD / GOOGLE DRIVE / LOCAL JSON) -->
+            <section class="settings-card full-span">
+                <div class="card-top">
+                    <div class="icon-badge badge-green">
+                        <PhShieldCheck size="20" weight="duotone" />
+                    </div>
+                    <div class="card-titles">
+                        <h2>Onde seus dados ficam salvos</h2>
+                        <p>Escolha o equilíbrio ideal entre praticidade na nuvem e privacidade em banco SQLite próprio.</p>
+                    </div>
+                </div>
+
+                <StorageModeSelector />
+            </section>
         </div>
     </div>
 </template>
@@ -358,6 +373,10 @@
         min-width: 0;
         max-width: 100%;
         overflow: hidden;
+    }
+
+    .settings-card.full-span {
+        grid-column: 1 / -1;
     }
 
     .card-top {
