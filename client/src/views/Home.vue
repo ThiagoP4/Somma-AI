@@ -1789,13 +1789,16 @@
     box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
 }
 
+@media (max-width: 1024px) {
+    .whatsapp-fab {
+        bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+        right: 16px;
+    }
+}
+
 @media (max-width: 640px) {
     .home-container {
         margin-bottom: 0;
-    }
-    .whatsapp-fab {
-        bottom: calc(18px + env(safe-area-inset-bottom, 0px));
-        right: 16px;
     }
 }
 </style>

@@ -11,6 +11,7 @@
     } from '@phosphor-icons/vue';
     import PiggybankModal from '../components/Piggybank/PiggybankModal.vue';
     import PiggybankTransaction from '../components/Piggybank/PiggybankTransaction.vue';
+    import DailyYieldPanel from '../components/Piggybank/DailyYieldPanel.vue';
     import VariableAssetsPanel from '../components/Investments/VariableAssetsPanel.vue';
     import ConfirmModal from '../components/ConfirmModal.vue';
     import VueApexCharts from 'vue3-apexcharts';
@@ -39,7 +40,6 @@
     const selectPiggybank = (piggyId: string) => {
         if (selectedPiggyId.value !== piggyId) {
             reconcilingId.value = null;
-            editingDailyYieldKey.value = null;
         }
         selectedPiggyId.value = piggyId;
         mobileDetailOpen.value = true;
@@ -96,29 +96,6 @@
     const reconcilingId = ref<string | null>(null);
     const reconcileInputAmount = ref<number>(0);
     const syncToMonthlyProventos = ref(true);
-
-    // Edição rápida do rendimento de um dia específico (ex: "28/11 +R$ 2,57") para o sistema recalibrar a taxa sozinho
-    const editingDailyYieldKey = ref<string | null>(null); // `${id_piggybank}|${dateLabel}`
-    const editingDailyYieldDateLabel = ref<string>('');
-    const dailyYieldInputBrl = ref<number>(0);
-
-    const startEditDailyYield = (piggy: Piggybank, dateLabel = 'Hoje', currentVal?: number) => {
-        editingDailyYieldKey.value = `${piggy.id_piggybank}|${dateLabel}`;
-        editingDailyYieldDateLabel.value = dateLabel;
-        dailyYieldInputBrl.value = currentVal !== undefined
-            ? currentVal
-            : Math.round(getAccountDailyYield(piggy, true) * 100) / 100;
-    };
-
-    const confirmEditDailyYield = async (piggy: Piggybank) => {
-        if (dailyYieldInputBrl.value <= 0) {
-            editingDailyYieldKey.value = null;
-            return;
-        }
-        await piggybankStore.calibrateFromDailyNetYield(piggy.id_piggybank, dailyYieldInputBrl.value);
-        editingDailyYieldKey.value = null;
-        showAlert(`Rendimento de ${editingDailyYieldDateLabel.value} ajustado! Taxa da caixinha recalibrada.`, 'success');
-    };
 
     const getPendingSuggestion = (piggy: Piggybank) => {
         const est = piggybankStore.getPendingYieldEstimate(piggy);
@@ -356,102 +333,6 @@
     }));
 
     // Curva de Projeção de 12 Meses para a Aplicação Selecionada (respeitando a queda regressiva do IR nos degraus de 180/360/720d)
-    const selectedProjectionData = computed(() => {
-        const piggy = selectedPiggybank.value;
-        if (!piggy) return { labels: [] as string[], values: [] as number[], finalAmount: 0, gain12m: 0 };
-        const base = Number(piggy.current_amount || 0);
-        const dailyRate = piggybankStore.getDailyBusinessYieldRate(piggy);
-        const grossMonthlyRate = Math.pow(1 + dailyRate, 21) - 1;
-        const currentIrPct = piggybankStore.getEstimatedIrRatePct(piggy);
-        const currentStatutoryPct = piggybankStore.getStatutoryIrRatePct(piggy, 0);
-
-        const labels: string[] = [];
-        const values: number[] = [];
-        let running = base;
-
-        for (let m = 0; m <= 12; m++) {
-            labels.push(m === 0 ? 'Hoje' : `+${m}m`);
-            if (m === 0) {
-                values.push(Math.round(running * 100) / 100);
-                continue;
-            }
-            const futureStatutoryPct = piggybankStore.getStatutoryIrRatePct(piggy, m * 30);
-            // Se o futuro mês cruzar um degrau menor da tabela regressiva (ou sair do IOF), aplica a alíquota menor
-            const monthIrPct = futureStatutoryPct < currentStatutoryPct
-                ? Math.min(currentIrPct, futureStatutoryPct)
-                : (m >= 1 && currentIrPct > 24 ? futureStatutoryPct : currentIrPct);
-            const netMonthlyRate = Math.max(0, grossMonthlyRate * (1 - monthIrPct / 100));
-            running = running * (1 + netMonthlyRate);
-            values.push(Math.round(running * 100) / 100);
-        }
-        const finalAmount = values[values.length - 1] ?? base;
-        return {
-            labels,
-            values,
-            finalAmount,
-            gain12m: Math.max(0, Math.round((finalAmount - base) * 100) / 100)
-        };
-    });
-
-    const projectionChartSeries = computed(() => ([
-        {
-            name: 'Saldo projetado',
-            data: selectedProjectionData.value.values
-        }
-    ]));
-
-    const projectionChartOptions = computed<ApexOptions>(() => ({
-        chart: {
-            type: 'area',
-            fontFamily: 'Inter, sans-serif',
-            background: 'transparent',
-            toolbar: { show: false },
-            zoom: { enabled: false },
-            sparkline: { enabled: false }
-        },
-        stroke: {
-            curve: 'smooth',
-            width: 2.5
-        },
-        colors: ['#10B981'],
-        fill: {
-            type: 'gradient',
-            gradient: {
-                shadeIntensity: 1,
-                opacityFrom: 0.32,
-                opacityTo: 0.02,
-                stops: [0, 95, 100]
-            }
-        },
-        dataLabels: { enabled: false },
-        grid: {
-            borderColor: 'rgba(148, 163, 184, 0.1)',
-            strokeDashArray: 4,
-            padding: { left: 4, right: 6, top: -6, bottom: -6 }
-        },
-        xaxis: {
-            categories: selectedProjectionData.value.labels,
-            axisBorder: { show: false },
-            axisTicks: { show: false },
-            tickAmount: 4,
-            labels: {
-                style: {
-                    colors: '#64748B',
-                    fontSize: '10px'
-                }
-            }
-        },
-        yaxis: {
-            show: false
-        },
-        tooltip: {
-            theme: 'dark',
-            y: {
-                formatter: (val: number) => formatCurrency(val)
-            }
-        }
-    }));
-
     const formatCurrency = (value: number) => {
         return new Intl.NumberFormat('pt-BR', {
             style: 'currency',
@@ -750,87 +631,11 @@
                             </div>
                         </div>
 
-                        <!-- Coluna B: Curva de Evolução 12 Meses + Grade Compacta de Dias com Edição In-Place -->
-                        <div class="daily-yield-card">
-                            <div class="dyc-header">
-                                <div>
-                                    <h4>Projeção em 12 Meses</h4>
-                                    <span v-if="selectedProjectionData.gain12m > 0" class="dyc-sub-gain text-success">
-                                        {{ formatCurrency(selectedProjectionData.finalAmount) }} (+{{ formatCurrency(selectedProjectionData.gain12m) }})
-                                    </span>
-                                </div>
-                                <span v-if="getAccountDailyYield(selectedPiggybank, true) > 0" class="dyc-badge">
-                                    +{{ formatCurrency(getAccountDailyYield(selectedPiggybank, true)) }}/dia
-                                </span>
-                            </div>
-
-                            <!-- Curva Suave de Crescimento (Elimina o vazio morto e dá visual de carteira real) -->
-                            <div v-if="getAccountDailyYield(selectedPiggybank, true) > 0" class="dyc-chart-box">
-                                <VueApexCharts
-                                    type="area"
-                                    height="148"
-                                    :options="projectionChartOptions"
-                                    :series="projectionChartSeries"
-                                />
-                            </div>
-
-                            <!-- Últimos 6 Dias Úteis com Edição Direta Dentro do Próprio Card -->
-                            <template v-if="getAccountDailyYield(selectedPiggybank, true) > 0">
-                                <div class="dyc-days-caption">
-                                    <span>Últimos dias úteis</span>
-                                    <small>Toque no card para editar</small>
-                                </div>
-
-                                <div class="dyc-grid">
-                                    <div
-                                        v-for="dayItem in piggybankStore.getRecentDailyYieldTimeline(selectedPiggybank, 6)"
-                                        :key="dayItem.isoDate"
-                                        class="dyc-tile"
-                                        :class="{ active: editingDailyYieldKey === `${selectedPiggybank.id_piggybank}|${dayItem.dateLabel}` }"
-                                        @click="editingDailyYieldKey !== `${selectedPiggybank.id_piggybank}|${dayItem.dateLabel}` && startEditDailyYield(selectedPiggybank, dayItem.dateLabel, dayItem.netYieldBrl)"
-                                    >
-                                        <!-- Modo Edição In-Place dentro do próprio card -->
-                                        <div
-                                            v-if="editingDailyYieldKey === `${selectedPiggybank.id_piggybank}|${dayItem.dateLabel}`"
-                                            class="dyc-inline-edit"
-                                            @click.stop
-                                        >
-                                            <span class="die-date">{{ dayItem.dateLabel }}</span>
-                                            <input
-                                                type="number"
-                                                step="0.01"
-                                                min="0"
-                                                v-model.number="dailyYieldInputBrl"
-                                                @keyup.enter="confirmEditDailyYield(selectedPiggybank)"
-                                                @keyup.esc="editingDailyYieldKey = null"
-                                                autofocus
-                                            />
-                                            <button type="button" class="btn-tile-ok" @click="confirmEditDailyYield(selectedPiggybank)" title="Salvar">✓</button>
-                                            <button type="button" class="btn-tile-cancel" @click="editingDailyYieldKey = null" title="Cancelar">✕</button>
-                                        </div>
-
-                                        <!-- Modo Leitura Limpo -->
-                                        <template v-else>
-                                            <div class="dyc-tile-date">
-                                                <strong>
-                                                    {{ dayItem.dateLabel }}
-                                                    <i
-                                                        v-if="dayItem.isRecorded"
-                                                        class="recorded-dot"
-                                                        :title="dayItem.source === 'reconciled' ? 'Valor real conciliado (fin_yield)' : 'Valor confirmado no histórico (fin_yield)'"
-                                                    ></i>
-                                                </strong>
-                                                <span>{{ dayItem.weekdayShort }}</span>
-                                            </div>
-                                            <strong class="dyc-val text-success">+{{ formatCurrency(dayItem.netYieldBrl) }}</strong>
-                                        </template>
-                                    </div>
-                                </div>
-                            </template>
-                            <div v-else class="dyc-empty">
-                                Conta configurada sem remuneração diária.
-                            </div>
-                        </div>
+                        <!-- Coluna B: Curva de Evolução 12 Meses + Grade de Dias com Edição Limpa -->
+                        <DailyYieldPanel
+                            :piggy="selectedPiggybank"
+                            :dailyNetYield="getAccountDailyYield(selectedPiggybank, true)"
+                        />
                     </div>
                 </section>
             </div>
@@ -1808,6 +1613,131 @@
     .dyc-val {
         font-size: 0.84rem;
         font-weight: 700;
+        font-feature-settings: "tnum";
+    }
+
+    .dyc-val.is-est-val {
+        color: var(--text-secondary);
+        font-weight: 600;
+    }
+
+    .dyc-tile.is-estimated {
+        opacity: 0.88;
+    }
+
+    .dyc-editor-panel {
+        margin-top: 0.55rem;
+        padding: 0.8rem 0.9rem;
+        border-radius: 12px;
+        background: var(--bg-card);
+        border: 1px solid rgba(16, 185, 129, 0.35);
+        display: flex;
+        flex-direction: column;
+        gap: 0.55rem;
+    }
+
+    .dyc-editor-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+    }
+
+    .dyc-editor-head strong {
+        font-size: 0.8rem;
+        font-weight: 700;
+        color: var(--text-primary);
+    }
+
+    .dyc-editor-status {
+        font-size: 0.7rem;
+        font-weight: 600;
+        color: var(--text-muted);
+    }
+
+    .dyc-editor-row {
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+    }
+
+    .dyc-input-wrap {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 0 0.65rem;
+        border-radius: 9px;
+        background: var(--bg-input);
+        border: 1px solid var(--border-color);
+    }
+
+    .dyc-input-wrap:focus-within {
+        border-color: var(--primary-color);
+    }
+
+    .dyc-prefix {
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--text-muted);
+    }
+
+    .dyc-input-wrap input {
+        flex: 1;
+        min-width: 0;
+        border: none;
+        background: transparent;
+        padding: 0.48rem 0;
+        font-size: 0.9rem;
+        font-weight: 700;
+        color: var(--text-primary);
+        font-feature-settings: "tnum";
+    }
+
+    .dyc-input-wrap input:focus {
+        outline: none;
+        box-shadow: none;
+        background: transparent;
+    }
+
+    .dyc-editor-preview {
+        font-size: 0.75rem;
+        color: var(--text-secondary);
+        font-feature-settings: "tnum";
+        line-height: 1.4;
+    }
+
+    .dyc-editor-preview strong {
+        color: var(--text-primary);
+        font-weight: 700;
+    }
+
+    .dyc-editor-preview em {
+        font-style: normal;
+        font-weight: 600;
+        margin-left: 3px;
+    }
+
+    .dyc-editor-preview .text-danger {
+        color: var(--danger-text);
+    }
+
+    .dyc-editor-check {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        font-size: 0.74rem;
+        color: var(--text-secondary);
+        cursor: pointer;
+        user-select: none;
+    }
+
+    .dyc-editor-check input[type="checkbox"] {
+        width: 14px;
+        height: 14px;
+        margin: 0;
+        cursor: pointer;
     }
 
     .dyc-footer {

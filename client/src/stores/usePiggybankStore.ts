@@ -503,8 +503,9 @@ export const usePiggybankStore = defineStore('piggybank', () => {
             const fallbackNet = Math.max(0.01, Math.round((runningBalance - baseBeforeDay) * 100) / 100);
             const fallbackGross = Math.max(fallbackNet, Math.round(baseBeforeDay * dailyGrossRate * 100) / 100);
 
-            const netYieldBrl = recorded && recorded.net > 0 ? recorded.net : fallbackNet;
-            const grossYieldBrl = recorded && recorded.gross > 0 ? recorded.gross : fallbackGross;
+            const hasRecorded = Boolean(recorded && (recorded.source === 'reconciled' || recorded.net > 0));
+            const netYieldBrl = hasRecorded ? recorded!.net : fallbackNet;
+            const grossYieldBrl = hasRecorded ? recorded!.gross : fallbackGross;
 
             entries.push({
                 isoDate,
@@ -512,7 +513,7 @@ export const usePiggybankStore = defineStore('piggybank', () => {
                 weekdayShort,
                 netYieldBrl,
                 grossYieldBrl,
-                isRecorded: Boolean(recorded && recorded.net > 0),
+                isRecorded: hasRecorded,
                 source: recorded?.source
             });
 
@@ -536,7 +537,7 @@ export const usePiggybankStore = defineStore('piggybank', () => {
     }): Promise<{ recorded: boolean; monthNetTotalFromLedger: number | null }> => {
         const cleanNet = Math.round(Number(params.netYield) * 100) / 100;
         const cleanGross = Math.round(Number(params.grossYield) * 100) / 100;
-        if (cleanNet < 0.01 && cleanGross < 0.01) {
+        if (params.source !== 'reconciled' && cleanNet < 0.01 && cleanGross < 0.01) {
             return { recorded: false, monthNetTotalFromLedger: null };
         }
 
@@ -1286,12 +1287,16 @@ export const usePiggybankStore = defineStore('piggybank', () => {
 
         const cleanNet = Math.round(Math.max(0, Number(exactNetYieldBrl) || 0) * 100) / 100;
         const rows = yieldHistoryByPiggy.value[id_piggybank] || [];
-        const existing = rows.find(r => String(r.reference_date || '').slice(0, 10) === referenceDate);
+        const dayRows = rows.filter(r => String(r.reference_date || '').slice(0, 10) === referenceDate);
 
-        if (existing) {
-            const oldNet = Number(existing.net_yield || 0);
-            const delta = Math.round((cleanNet - oldNet) * 100) / 100;
-            const newDayBalance = Math.round((Number(existing.previous_balance || 0) + cleanNet) * 100) / 100;
+        if (dayRows.length > 0) {
+            const primary = dayRows[0]!;
+            const duplicates = dayRows.slice(1);
+            const oldDayTotal = Math.round(
+                dayRows.reduce((acc, r) => acc + Number(r.net_yield || 0), 0) * 100
+            ) / 100;
+            const delta = Math.round((cleanNet - oldDayTotal) * 100) / 100;
+            const newDayBalance = Math.round((Number(primary.previous_balance || 0) + cleanNet) * 100) / 100;
 
             const { error } = await supabase
                 .from('fin_yield')
@@ -1300,9 +1305,17 @@ export const usePiggybankStore = defineStore('piggybank', () => {
                     new_balance: newDayBalance,
                     source: 'reconciled'
                 })
-                .eq('id', existing.id);
+                .eq('id', primary.id);
 
             if (error) throw error;
+
+            if (duplicates.length > 0) {
+                const { error: delErr } = await supabase
+                    .from('fin_yield')
+                    .delete()
+                    .in('id', duplicates.map(d => d.id));
+                if (delErr) throw delErr;
+            }
 
             if (Math.abs(delta) >= 0.01) {
                 const updatedBal = Math.round(Math.max(0, Number(piggy.current_amount || 0) + delta) * 100) / 100;
@@ -1325,13 +1338,16 @@ export const usePiggybankStore = defineStore('piggybank', () => {
                 source: 'reconciled',
                 referenceDate
             });
-            await updatePiggybank(id_piggybank, {
-                current_amount: nextBal,
-                total_yield_earned: Math.round(((Number(piggy.total_yield_earned) || 0) + cleanNet) * 100) / 100
-            });
+            if (cleanNet >= 0.01) {
+                await updatePiggybank(id_piggybank, {
+                    current_amount: nextBal,
+                    total_yield_earned: Math.round(((Number(piggy.total_yield_earned) || 0) + cleanNet) * 100) / 100
+                });
+            }
         }
 
         await fetchRecentYieldHistory();
+        const refreshedPiggy = piggybanks.value.find(p => p.id_piggybank === id_piggybank) || piggy;
         const monthKey = referenceDate.slice(0, 7);
         const monthTotal = Math.round(
             (yieldHistoryByPiggy.value[id_piggybank] || [])
@@ -1340,7 +1356,7 @@ export const usePiggybankStore = defineStore('piggybank', () => {
         ) / 100;
 
         if (monthKey === getLocalDateStr().slice(0, 7)) {
-            await upsertMonthlyProventoIncome(piggy, cleanNet, monthTotal, true);
+            await upsertMonthlyProventoIncome(refreshedPiggy, cleanNet, monthTotal, true);
         }
 
         return { referenceDate, netYield: cleanNet, monthTotal };

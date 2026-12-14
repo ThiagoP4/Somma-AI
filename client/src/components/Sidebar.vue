@@ -2,7 +2,7 @@
     import { ref, computed } from 'vue';
     import { 
         PhX, PhMoon, PhSun, PhHeart, PhUser,
-        PhArrowsClockwise, PhGear, PhQuestion, PhInfo, PhSignOut,
+        PhArrowsClockwise, PhGear, PhQuestion, PhInfo, PhSignOut, PhTag,
         PhHouse, PhListDashes, PhTrendUp, PhSparkle, PhChartBar, PhDeviceMobile, PhDownloadSimple
     } from '@phosphor-icons/vue';
     import { useRouter, useRoute } from 'vue-router';
@@ -82,6 +82,7 @@
 
     const accountNav = [
         { icon: PhArrowsClockwise, title: 'Assinaturas', route: '/assinaturas' },
+        { icon: PhTag, title: 'Categorias', route: '/categorias' },
         { icon: PhHeart, title: 'Modo Casal', route: '/casal' },
         { icon: PhGear, title: 'Configurações', route: '/config' },
     ];

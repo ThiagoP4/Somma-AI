@@ -1,9 +1,10 @@
 <script setup lang="ts">
     import { ref, onMounted, onUnmounted, computed } from 'vue';
-    import { useRoute } from 'vue-router';
+    import { useRoute, useRouter } from 'vue-router';
     import {
         PhCalendarBlank, PhCaretDown, PhCaretLeft, PhCaretRight, PhCreditCard,
-        PhList, PhSparkle, PhEye, PhEyeSlash, PhHeart
+        PhList, PhSparkle, PhEye, PhEyeSlash, PhHeart, PhHardDrive, PhGoogleLogo,
+        PhHouse, PhChartBar, PhListDashes, PhTrendUp
     } from '@phosphor-icons/vue';
     import { storeToRefs } from 'pinia';
     import { onClickOutside } from '@vueuse/core';
@@ -11,14 +12,20 @@
     import { useFilterStore } from '../stores/useFilterStore';
     import { useProfileStore } from '../stores/useProfileStore';
     import { useCoupleStore } from '../stores/useCoupleStore';
+    import { useStorageStore } from '../stores/useStorageStore';
+    import { isLocalSqliteModeActive } from '../services/sqliteDataAdapter';
 
     const route = useRoute();
+    const router = useRouter();
     const isSidebarOpen = ref(false);
 
     const filterStore = useFilterStore();
     const profileStore = useProfileStore();
     const coupleStore = useCoupleStore();
+    const storageStore = useStorageStore();
     const { isCoupleMode, partnerFirstName } = storeToRefs(coupleStore);
+    const { mode: storageMode, gdriveConnected } = storeToRefs(storageStore);
+    const isPrivateVault = computed(() => isLocalSqliteModeActive());
 
     const { selectedMonth, selectedYear, filterMode, selectedCardIds } = storeToRefs(filterStore);
     const {
@@ -44,6 +51,7 @@
             '/copilot': 'Copilot IA',
             '/profile': 'Meu Perfil',
             '/assinaturas': 'Assinaturas & Recorrências',
+            '/categorias': 'Categorias',
             '/casal': 'Finanças em Casal',
             '/config': 'Configurações do Sistema',
             '/ajuda': 'Central de Ajuda',
@@ -51,6 +59,20 @@
         };
         return map[route.path] || 'Workspace';
     });
+
+    const showDateSelector = computed(() =>
+        ['/', '/dashboard', '/records', '/categorias'].includes(route.path)
+    );
+
+    const mobileNavItems = [
+        { path: '/', label: 'Início', icon: PhHouse },
+        { path: '/dashboard', label: 'Análises', icon: PhChartBar },
+        { path: '/records', label: 'Registros', icon: PhListDashes },
+        { path: '/investments', label: 'Carteira', icon: PhTrendUp },
+    ];
+
+    const isMobileRouteActive = (path: string) =>
+        path === '/' ? route.path === '/' : route.path.startsWith(path);
 
     onClickOutside(dateDropdownRef, () => {
         isDateDropdownOpen.value = false;
@@ -126,6 +148,24 @@
               <PhHeart size="12" weight="fill" />
               <span>Casal • {{ partnerFirstName }}</span>
             </button>
+            <button
+              v-if="isPrivateVault"
+              type="button"
+              class="private-env-pill"
+              :class="storageMode === 'gdrive' ? 'is-gdrive' : 'is-local'"
+              @click="router.push('/config')"
+              :title="storageMode === 'gdrive'
+                ? 'Seus dados estão salvos no SQLite privado sincronizado com seu Google Drive. Clique para gerenciar.'
+                : 'Seus dados estão salvos apenas no banco SQLite local deste aparelho. Clique para backup/auditoria.'"
+            >
+              <PhGoogleLogo v-if="storageMode === 'gdrive'" size="12" weight="bold" />
+              <PhHardDrive v-else size="12" weight="fill" />
+              <span>
+                {{ storageMode === 'gdrive'
+                  ? (gdriveConnected ? 'Google Drive • Sincronizado' : 'Google Drive • Local')
+                  : 'Salvo só neste aparelho' }}
+              </span>
+            </button>
           </div>
         </div>
 
@@ -145,7 +185,7 @@
           </button>
 
           <!-- SELETOR DE MÊS / FATURA COM SETAS RÁPIDAS < > -->
-          <div class="date-selector-container" ref="dateDropdownRef">
+          <div v-if="showDateSelector" class="date-selector-container" ref="dateDropdownRef">
             <div class="date-stepper-group">
               <button
                 type="button"
@@ -247,9 +287,34 @@
         </div>
       </header>
 
-      <main class="content-area">
+      <main class="content-area" :class="{ 'has-floating-tabs': route.path === '/records' }">
         <slot />
       </main>
+
+      <!-- Barra de navegação inferior no Mobile (1 toque perto do polegar) -->
+      <nav class="mobile-bottom-nav" aria-label="Navegação principal">
+        <button
+          v-for="item in mobileNavItems"
+          :key="item.path"
+          type="button"
+          class="mbn-item"
+          :class="{ active: isMobileRouteActive(item.path) }"
+          @click="router.push(item.path)"
+        >
+          <component :is="item.icon" size="20" :weight="isMobileRouteActive(item.path) ? 'fill' : 'regular'" />
+          <span>{{ item.label }}</span>
+        </button>
+        <button
+          type="button"
+          class="mbn-item"
+          :class="{ active: isSidebarOpen }"
+          @click="isSidebarOpen = true"
+          aria-label="Abrir menu completo"
+        >
+          <PhList size="20" weight="bold" />
+          <span>Menu</span>
+        </button>
+      </nav>
     </div>
   </div>
 </template>
@@ -354,6 +419,32 @@
     .couple-env-pill:hover {
       background: rgba(236, 72, 153, 0.22);
       border-color: rgba(236, 72, 153, 0.55);
+    }
+
+    .private-env-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      margin-left: 6px;
+      padding: 3px 10px;
+      border-radius: 99px;
+      font-family: inherit;
+      font-size: 0.72rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .private-env-pill.is-local {
+      border: 1px solid rgba(245, 158, 11, 0.38);
+      background: rgba(245, 158, 11, 0.13);
+      color: #F59E0B;
+    }
+
+    .private-env-pill.is-gdrive {
+      border: 1px solid rgba(16, 185, 129, 0.38);
+      background: rgba(16, 185, 129, 0.13);
+      color: #10B981;
     }
 
     .topbar-right {
@@ -846,7 +937,46 @@
       to { opacity: 1; transform: translateY(0); }
     }
 
+    .mobile-bottom-nav {
+      display: none;
+    }
+
     @media (max-width: 1024px) {
+      .mobile-bottom-nav {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 900;
+        height: calc(60px + env(safe-area-inset-bottom, 0px));
+        padding: 4px 6px env(safe-area-inset-bottom, 0px);
+        background-color: color-mix(in srgb, var(--bg-card) 92%, transparent);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        border-top: 1px solid var(--border-color);
+      }
+      .mbn-item {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        background: transparent;
+        border: none;
+        color: var(--text-secondary);
+        font-family: inherit;
+        font-size: 0.68rem;
+        font-weight: 500;
+        cursor: pointer;
+        border-radius: 10px;
+        transition: color 0.15s ease;
+      }
+      .mbn-item.active {
+        color: var(--primary-color);
+        font-weight: 700;
+      }
       .hamburger-btn {
         display: flex;
         width: 40px;
@@ -871,6 +1001,9 @@
       }
       .content-area {
         padding: 1.25rem 1rem calc(5.5rem + env(safe-area-inset-bottom, 0px));
+      }
+      .content-area.has-floating-tabs {
+        padding-bottom: calc(9rem + env(safe-area-inset-bottom, 0px));
       }
     }
 

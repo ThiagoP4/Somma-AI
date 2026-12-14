@@ -5,11 +5,9 @@
     import * as XLSX from 'xlsx';
     import ListLayout from '../layouts/ListLayout.vue';
     import NewTransaction from '../components/NewTransaction.vue';
-    import NewCategory from '../components/NewCategory.vue';
     import ImportStatementModal from '../components/ImportStatementModal.vue';
     import FloatingTabs from '../components/FloatingTabs.vue';
     import TransactionList from '../components/TransactionsList.vue';
-    import CategoryGrid from '../components/CategoryGrid.vue';
     import CustomSelect from '../components/ui/CustomSelect.vue';
     import { useTabsSwipe } from '../composables/useTabsSwipe';
     import { useAlertStore } from '../stores/useAlertStore';
@@ -76,7 +74,6 @@
 
     const showFilter = ref(false);
     const isModalOpen = ref(false);
-    const isCategoryModalOpen = ref(false);
     const isImportModalOpen = ref(false);
     const registryToEdit = ref<Registry | null>(null);
     
@@ -103,7 +100,7 @@
     };
 
     const touchArea = ref<HTMLElement | null>(null);
-    const { tabs, currentTab, moveTab } = useTabsSwipe(['compras', 'entradas', 'categorias'], touchArea);
+    const { tabs, currentTab, moveTab } = useTabsSwipe(['compras', 'entradas'], touchArea);
 
     watch([currentTab, selectedMonth, selectedYear, filterMode, selectedCardIds], () => {
         fetchRegistries();
@@ -119,8 +116,8 @@
                 if (!textToMatch.includes(q)) return false;
             }
 
-            // 2. Filtro por Categoria (apenas em compras e entradas)
-            if (searchCategory.value !== '' && currentTab.value !== 'categorias') {
+            // 2. Filtro por Categoria
+            if (searchCategory.value !== '') {
                 const catId = Number(searchCategory.value);
                 const itemCatId = Number(item.categoryId ?? item.fin_category?.idCategory);
                 const selectedCatObj = categories.value.find(c => c.idCategory === catId);
@@ -130,7 +127,7 @@
             }
 
             // 3. Filtro por Data exata (YYYY-MM-DD)
-            if (searchData.value && currentTab.value !== 'categorias') {
+            if (searchData.value) {
                 const itemDateOnly = (item.date || '').split('T')[0];
                 if (itemDateOnly !== searchData.value) return false;
             }
@@ -188,8 +185,6 @@
     };
 
     const totalValue = computed(() => {
-        if (currentTab.value === 'categorias') return 0;
-        
         if (currentTab.value === 'entradas') {
             return filteredRegistries.value.reduce((acc, item) => acc + (item.value || 0), 0);
         }
@@ -201,27 +196,16 @@
 
     const openEditModal = (item: Registry) => {
         registryToEdit.value = item;
-        if (currentTab.value === 'categorias') {
-            isCategoryModalOpen.value = true;
-            return;
-        } else {
-            isModalOpen.value = true;
-        }
+        isModalOpen.value = true;
     };
 
     const openNewModal = () => {
-        if (currentTab.value === 'categorias') {
-            registryToEdit.value = null;
-            isCategoryModalOpen.value = true;
-            return;
-        } else {
-            registryToEdit.value = null;
-            isModalOpen.value = true;
-        }
+        registryToEdit.value = null;
+        isModalOpen.value = true;
     };
 
     const togglePaymentStatus = async (item: any) => {
-        if (currentTab.value === 'entradas' || currentTab.value === 'categorias') return;
+        if (currentTab.value === 'entradas') return;
         
         const newStatus = !item.paid;
         
@@ -258,57 +242,7 @@
             const startDate = new Date(selectedYear.value, selectedMonth.value, 1).toISOString().split('T')[0];
             const endDate = new Date(selectedYear.value, selectedMonth.value + 1, 0).toISOString().split('T')[0];
 
-            // 1. ABA CATEGORIAS
-            if (currentTab.value === 'categorias') {
-                const [{ data: catData, error: catErr }, { data: instData }, { data: incData }] = await Promise.all([
-                    supabase.from('fin_category').select('*').order('description', { ascending: true }),
-                    supabase
-                        .from('fin_installment')
-                        .select('value, fin_purchase!inner(categoryId)')
-                        .gte('dueDate', startDate)
-                        .lte('dueDate', endDate),
-                    supabase
-                        .from('fin_income')
-                        .select('value, categoryId')
-                        .gte('date', startDate)
-                        .lte('date', endDate),
-                ]);
-
-                if (catErr) throw catErr;
-
-                const sumByCatId = new Map<number, { total: number; count: number }>();
-                for (const row of (instData || []) as any[]) {
-                    const cid = Number(row?.fin_purchase?.categoryId);
-                    if (!cid) continue;
-                    const prev = sumByCatId.get(cid) || { total: 0, count: 0 };
-                    prev.total += Number(row.value || 0);
-                    prev.count += 1;
-                    sumByCatId.set(cid, prev);
-                }
-                for (const row of (incData || []) as any[]) {
-                    const cid = Number(row?.categoryId);
-                    if (!cid) continue;
-                    const prev = sumByCatId.get(cid) || { total: 0, count: 0 };
-                    prev.total += Number(row.value || 0);
-                    prev.count += 1;
-                    sumByCatId.set(cid, prev);
-                }
-
-                registries.value = (catData || []).map((cat: any) => {
-                    const stat = sumByCatId.get(Number(cat.idCategory));
-                    return {
-                        idCategory: cat.idCategory,
-                        description: cat.description || '',
-                        color: cat.color || '#cccccc',
-                        type: cat.type,
-                        value: stat?.total || 0,
-                        count: stat?.count || 0,
-                    };
-                });
-                return;
-            }
-
-            // 2. ABA ENTRADAS
+            // 1. ABA ENTRADAS
             if (currentTab.value === 'entradas') {
                 if (piggybankStore.piggybanks.length === 0) {
                     await piggybankStore.fetchPiggybanks();
@@ -491,10 +425,7 @@
         try {
             let table = '';
             let columnId = '';
-            if (currentTab.value === 'categorias') {
-                table = 'fin_category';
-                columnId = 'idCategory';
-            } else if (currentTab.value === 'compras') {
+            if (currentTab.value === 'compras') {
                 table = 'fin_purchase';
                 columnId = 'idPurchase';
             } else {
@@ -524,11 +455,11 @@
 <template>
     <div ref="touchArea">
         <ListLayout
-            :title="currentTab === 'compras' ? 'Minhas Compras' : currentTab === 'entradas' ? 'Entradas' : currentTab === 'categorias' ? 'Categorias' : ''"
-            :buttonText="currentTab === 'compras' ? 'Nova Compra' : currentTab === 'entradas' ? 'Nova Entrada' : currentTab === 'categorias' ? 'Nova Categoria' : ''"
+            :title="currentTab === 'compras' ? 'Minhas Compras' : 'Entradas'"
+            :buttonText="currentTab === 'compras' ? 'Nova Compra' : 'Nova Entrada'"
             :loading="loading"
             :items="registries"
-            :totalValue="currentTab === 'categorias' ? 0 : totalValue"
+            :totalValue="totalValue"
             @addNew="openNewModal"
         >
             <template #header v-if="invoicePeriodText">
@@ -544,7 +475,7 @@
                     <input
                         type="text"
                         v-model="search"
-                        :placeholder="currentTab === 'categorias' ? 'Buscar categoria...' : 'Buscar lançamento...'"
+                        placeholder="Buscar lançamento..."
                         class="qs-input"
                     />
                     <button
@@ -567,7 +498,6 @@
                     <span v-if="activeFiltersCount > 0" class="filter-count-pill">{{ activeFiltersCount }}</span>
                 </button>
                 <button
-                    v-if="currentTab !== 'categorias'"
                     class="btn-secondary"
                     @click="isImportModalOpen = true"
                     title="Importar fatura ou extrato bancário (CSV / OFX)"
@@ -586,7 +516,7 @@
                             <label>Buscar por nome ou cartão</label>
                             <input type="text" placeholder="Ex: Uber, Nubank, Supermercado..." v-model="search" />
                         </div>
-                        <div class="input-group" v-if="currentTab !== 'categorias'">
+                        <div class="input-group">
                             <label>Categoria</label>
                             <CustomSelect
                                 v-model="searchCategory"
@@ -613,7 +543,7 @@
                                 compact
                             />
                         </div>
-                        <div class="input-group" v-if="currentTab !== 'categorias'">
+                        <div class="input-group">
                             <label>Data específica</label>
                             <input type="date" v-model="searchData"/>
                         </div>
@@ -627,21 +557,12 @@
 
             <template #body>
                 <TransactionList 
-                    v-if="currentTab === 'compras' || currentTab === 'entradas'" 
                     :items="filteredRegistries" 
                     :currentTab="currentTab"
                     @edit="openEditModal"
                     @delete="deleteRegistry"
                     @toggle-paid="togglePaymentStatus"
                     @update-yield-day="handleUpdateYieldDay"
-                />
-
-                <CategoryGrid 
-                    v-else-if="currentTab === 'categorias'" 
-                    :items="filteredRegistries"
-                    @add="openNewModal"
-                    @edit="openEditModal"
-                    @delete="deleteRegistry"
                 />
             </template>
         </ListLayout>
@@ -654,13 +575,6 @@
             :type="currentTab"
             @close="isModalOpen = false" 
             @saved="fetchRegistries"
-        />
-
-        <NewCategory 
-            v-if="isCategoryModalOpen"
-            :categoryData="registryToEdit" 
-            @close="isCategoryModalOpen = false" 
-            @saved="() => { fetchCategories(); fetchRegistries(); }"
         />
 
         <ImportStatementModal

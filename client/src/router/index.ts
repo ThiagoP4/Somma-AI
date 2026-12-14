@@ -57,6 +57,12 @@ const router = createRouter({
             meta: { requiresAuth: true }
         },
         {
+            path: '/categorias',
+            name: 'categories',
+            component: () => import('../views/Categories.vue'),
+            meta: { requiresAuth: true }
+        },
+        {
             path: '/casal',
             name: 'couple',
             component: () => import('../views/CoupleMode.vue'),

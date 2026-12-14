@@ -5,8 +5,11 @@
     import {
         PhEnvelope, PhLockKey, PhArrowRight, PhUser, PhPhone,
         PhEye, PhEyeSlash, PhSparkle, PhShieldCheck, PhChartLineUp, PhCheckCircle, PhFingerprint,
-        PhDeviceMobile, PhDownloadSimple
+        PhDeviceMobile, PhDownloadSimple, PhX, PhCloud, PhGoogleLogo, PhHardDrive
     } from '@phosphor-icons/vue';
+    import StorageModeSelector from '../components/StorageModeSelector.vue';
+    import { activateLocalSqliteSession, deactivateLocalSqliteSession } from '../services/sqliteDataAdapter';
+    import { useStorageStore, type StorageMode } from '../stores/useStorageStore';
     import { useAlertStore } from '../stores/useAlertStore';
     import { useAppDownload } from '../composables/useAppDownload';
     import {
@@ -20,12 +23,14 @@
     import logoUrl from '../assets/somma-logo.svg';
 
     const { showAlert } = useAlertStore();
+    const storageStore = useStorageStore();
     const { isAndroidWeb, latestVersion, apkDownloadUrl, deferredPwaPrompt, installDesktopApp } = useAppDownload();
 
     const router = useRouter();
     const route = useRoute();
     const loading = ref(false);
     const demoLoading = ref(false);
+    const showStorageModal = ref(false);
     const isSignUp = ref(false);
     const showPassword = ref(false);
     const email = ref('');
@@ -34,6 +39,18 @@
     const firstName = ref('');
     const lastName = ref('');  
     const phone = ref('');
+    const signupStorageMode = ref<StorageMode>('cloud');
+
+    const signupStorageOptions: Array<{
+        id: StorageMode;
+        title: string;
+        desc: string;
+        icon: any;
+    }> = [
+        { id: 'cloud', title: 'Somma Cloud', desc: 'Nuvem • WhatsApp e Modo Casal', icon: PhCloud },
+        { id: 'gdrive', title: 'Google Drive', desc: 'SQLite privado no seu Drive', icon: PhGoogleLogo },
+        { id: 'local', title: 'Só no aparelho', desc: 'SQLite 100% offline', icon: PhHardDrive }
+    ];
 
     const demoEmail = String(import.meta.env.VITE_DEMO_EMAIL || '').trim();
     const demoPassword = String(import.meta.env.VITE_DEMO_PASSWORD || '').trim();
@@ -150,6 +167,7 @@
 
     const handleDemoLogin = async () => {
         if (!hasDemoAccount || loading.value || demoLoading.value) return;
+        deactivateLocalSqliteSession();
         demoLoading.value = true;
         errorMessage.value = '';
         try {
@@ -172,6 +190,7 @@
     };
 
     const handleAuth = async () => {
+        deactivateLocalSqliteSession();
         loading.value = true;
         errorMessage.value = '';
 
@@ -186,7 +205,8 @@
                         data: {
                             first_name: firstName.value,
                             last_name: lastName.value,
-                            phone: phone.value
+                            phone: phone.value,
+                            storage_mode: signupStorageMode.value
                         }
                     }
                 });
@@ -199,6 +219,23 @@
                     password: password.value,
                 });
                 if (error) throw error;
+                const accountMode = (data.session?.user?.user_metadata?.storage_mode as StorageMode | undefined) || 'cloud';
+                if (accountMode === 'local') {
+                    activateLocalSqliteSession('local');
+                    storageStore.mode = 'local';
+                } else if (accountMode === 'gdrive') {
+                    activateLocalSqliteSession('gdrive');
+                    storageStore.mode = 'gdrive';
+                    try {
+                        await storageStore.signInWithGoogleDriveVault();
+                    } catch (driveErr: any) {
+                        console.warn('Google Drive não conectado durante o login:', driveErr);
+                        showAlert('Você entrou no modo Google Drive! Conecte sua conta Google em Configurações para sincronizar.', 'warning');
+                    }
+                } else {
+                    deactivateLocalSqliteSession();
+                    storageStore.mode = 'cloud';
+                }
                 if (data.session?.user) {
                     syncBiometricSessionToken(
                         data.session.user.id,
@@ -433,6 +470,29 @@
                                 />
                             </div>
                         </div>
+
+                        <div class="field-group">
+                            <div class="storage-label-row">
+                                <label>Onde salvar seus dados</label>
+                                <button type="button" class="storage-compare-btn" @click="showStorageModal = true">
+                                    Ver prós e contras
+                                </button>
+                            </div>
+                            <div class="signup-storage-grid">
+                                <button
+                                    v-for="opt in signupStorageOptions"
+                                    :key="opt.id"
+                                    type="button"
+                                    class="signup-storage-card"
+                                    :class="{ active: signupStorageMode === opt.id }"
+                                    @click="signupStorageMode = opt.id"
+                                >
+                                    <component :is="opt.icon" size="18" weight="duotone" class="ssc-icon" />
+                                    <strong>{{ opt.title }}</strong>
+                                    <span>{{ opt.desc }}</span>
+                                </button>
+                            </div>
+                        </div>
                     </template>
 
                     <div class="field-group">
@@ -521,8 +581,28 @@
                             {{ isSignUp ? 'Fazer login' : 'Cadastre-se gratuitamente' }}
                         </a>
                     </p>
+                    <button type="button" class="storage-info-link" @click="showStorageModal = true">
+                        <PhShieldCheck size="14" weight="duotone" />
+                        <span>Como seus dados são salvos? (Cloud, Google Drive ou Local)</span>
+                    </button>
                 </div>
                 </template>
+
+                <!-- Modal explicativo de Privacidade e Armazenamento -->
+                <div v-if="showStorageModal" class="storage-modal-overlay" @mousedown.self="showStorageModal = false">
+                    <div class="storage-modal-card">
+                        <div class="sm-header">
+                            <div>
+                                <h2>Onde seus dados ficam salvos</h2>
+                                <p>No Somma AI, você escolhe o nível de privacidade que faz mais sentido para você.</p>
+                            </div>
+                            <button type="button" class="sm-close" @click="showStorageModal = false" aria-label="Fechar">
+                                <PhX size="20" weight="bold" />
+                            </button>
+                        </div>
+                        <StorageModeSelector readonly />
+                    </div>
+                </div>
 
                 <!-- Card de Download: mostra APK apenas no Android Web, ou "Instalar no PC" no Desktop quando suportado -->
                 <div v-if="isAndroidWeb || deferredPwaPrompt" class="app-download-card">
@@ -599,8 +679,8 @@
         width: 100%;
         display: grid;
         grid-template-columns: 1.1fr 1fr;
-        background-color: #090A0F;
-        color: #F8FAFC;
+        background-color: var(--bg-page);
+        color: var(--text-primary);
         font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
     }
 
@@ -614,8 +694,8 @@
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        background: radial-gradient(120% 100% at 0% 0%, #131629 0%, #090A0F 70%);
-        border-right: 1px solid rgba(255, 255, 255, 0.07);
+        background: radial-gradient(120% 100% at 0% 0%, var(--bg-elevated) 0%, var(--bg-card) 70%);
+        border-right: 1px solid var(--border-color);
     }
 
     .ambient-glow {
@@ -629,7 +709,7 @@
     .glow-1 {
         width: 420px;
         height: 420px;
-        background: rgba(99, 102, 241, 0.18);
+        background: var(--primary-subtle);
         top: -120px;
         left: -100px;
     }
@@ -637,7 +717,8 @@
     .glow-2 {
         width: 360px;
         height: 360px;
-        background: rgba(139, 92, 246, 0.14);
+        background: var(--primary-subtle);
+        opacity: 0.7;
         bottom: -80px;
         right: -60px;
     }
@@ -646,8 +727,8 @@
         position: absolute;
         inset: 0;
         background-image: 
-            linear-gradient(to right, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
-            linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+            linear-gradient(to right, var(--border-subtle) 1px, transparent 1px),
+            linear-gradient(to bottom, var(--border-subtle) 1px, transparent 1px);
         background-size: 40px 40px;
         mask-image: radial-gradient(ellipse at center, black 35%, transparent 80%);
         -webkit-mask-image: radial-gradient(ellipse at center, black 35%, transparent 80%);
@@ -678,7 +759,7 @@
         font-size: 1.25rem;
         font-weight: 700;
         letter-spacing: -0.03em;
-        color: #F8FAFC;
+        color: var(--text-primary);
     }
 
     .brand-badge {
@@ -687,9 +768,9 @@
         letter-spacing: 0.04em;
         padding: 2px 7px;
         border-radius: 6px;
-        background: rgba(99, 102, 241, 0.15);
-        color: #818CF8;
-        border: 1px solid rgba(99, 102, 241, 0.3);
+        background: var(--primary-subtle);
+        color: var(--primary-color);
+        border: 1px solid var(--border-color);
     }
 
     .showcase-center {
@@ -703,9 +784,9 @@
         gap: 0.45rem;
         padding: 5px 12px;
         border-radius: 99px;
-        background: rgba(99, 102, 241, 0.12);
-        border: 1px solid rgba(99, 102, 241, 0.28);
-        color: #A5B4FC;
+        background: var(--primary-subtle);
+        border: 1px solid var(--border-color);
+        color: var(--primary-color);
         font-size: 0.78rem;
         font-weight: 600;
         margin-bottom: 1.25rem;
@@ -716,14 +797,14 @@
         font-weight: 800;
         line-height: 1.15;
         letter-spacing: -0.03em;
-        color: #FFFFFF;
+        color: var(--text-primary);
         margin: 0 0 1rem 0;
     }
 
     .hero-subtitle {
         font-size: 1rem;
         line-height: 1.6;
-        color: #94A3B8;
+        color: var(--text-secondary);
         margin: 0 0 2.25rem 0;
     }
 
@@ -735,13 +816,13 @@
     }
 
     .preview-card {
-        background: rgba(18, 20, 28, 0.75);
+        background: color-mix(in srgb, var(--bg-page) 86%, transparent);
         backdrop-filter: blur(16px);
         -webkit-backdrop-filter: blur(16px);
-        border: 1px solid rgba(255, 255, 255, 0.09);
+        border: 1px solid var(--border-color);
         border-radius: 16px;
         padding: 1.5rem;
-        box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.6);
+        box-shadow: var(--shadow-md);
     }
 
     .preview-header {
@@ -754,7 +835,7 @@
     .preview-label {
         font-size: 0.8rem;
         font-weight: 500;
-        color: #94A3B8;
+        color: var(--text-secondary);
     }
 
     .preview-trend {
@@ -763,8 +844,8 @@
         gap: 4px;
         font-size: 0.75rem;
         font-weight: 600;
-        color: #34D399;
-        background: rgba(16, 185, 129, 0.12);
+        color: var(--success-text);
+        background: var(--success-bg);
         padding: 3px 8px;
         border-radius: 99px;
     }
@@ -773,7 +854,7 @@
         font-size: 1.9rem;
         font-weight: 800;
         letter-spacing: -0.03em;
-        color: #F8FAFC;
+        color: var(--text-primary);
         margin-bottom: 1.25rem;
         font-feature-settings: "tnum";
     }
@@ -787,14 +868,14 @@
 
     .p-bar {
         flex: 1;
-        background: rgba(99, 102, 241, 0.22);
+        background: var(--primary-subtle);
         border-radius: 6px 6px 2px 2px;
         transition: height 0.3s ease;
     }
 
     .p-bar.active {
-        background: linear-gradient(180deg, #818CF8 0%, #6366F1 100%);
-        box-shadow: 0 0 16px rgba(99, 102, 241, 0.45);
+        background: var(--primary-gradient);
+        box-shadow: 0 0 14px var(--primary-glow);
     }
 
     .preview-features {
@@ -808,18 +889,18 @@
         align-items: center;
         gap: 0.6rem;
         font-size: 0.875rem;
-        color: #CBD5E1;
+        color: var(--text-secondary);
         font-weight: 500;
     }
 
     .feat-icon {
-        color: #6366F1;
+        color: var(--primary-color);
         flex-shrink: 0;
     }
 
     .showcase-footer {
         font-size: 0.78rem;
-        color: #64748B;
+        color: var(--text-muted);
     }
 
     /* =========================================
@@ -1074,7 +1155,7 @@
     }
 
     .biometric-btn:hover:not(:disabled) {
-        background: rgba(99, 102, 241, 0.22);
+        background: var(--primary-subtle);
         border-color: var(--primary-color);
     }
 
@@ -1386,6 +1467,159 @@
 
     .auth-footer a:hover {
         text-decoration: underline;
+    }
+
+    .storage-info-link {
+        margin-top: 0.7rem;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        background: transparent;
+        border: none;
+        color: var(--text-muted);
+        font-family: inherit;
+        font-size: 0.76rem;
+        font-weight: 500;
+        cursor: pointer;
+        transition: color 0.15s ease;
+    }
+
+    .storage-info-link:hover {
+        color: var(--text-primary);
+    }
+
+    .storage-label-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+    }
+
+    .storage-compare-btn {
+        background: transparent;
+        border: none;
+        padding: 0;
+        color: var(--primary-color);
+        font-family: inherit;
+        font-size: 0.74rem;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .storage-compare-btn:hover {
+        text-decoration: underline;
+    }
+
+    .signup-storage-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.5rem;
+    }
+
+    .signup-storage-card {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 3px;
+        padding: 0.65rem 0.7rem;
+        border-radius: 11px;
+        border: 1.5px solid var(--border-color);
+        background: var(--bg-elevated);
+        color: var(--text-primary);
+        font-family: inherit;
+        text-align: left;
+        cursor: pointer;
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .signup-storage-card:hover {
+        border-color: rgba(99, 102, 241, 0.45);
+    }
+
+    .signup-storage-card.active {
+        border-color: var(--primary-color);
+        background: rgba(99, 102, 241, 0.12);
+    }
+
+    .ssc-icon {
+        color: var(--primary-color);
+        margin-bottom: 2px;
+    }
+
+    .signup-storage-card strong {
+        font-size: 0.78rem;
+        line-height: 1.2;
+    }
+
+    .signup-storage-card span {
+        font-size: 0.68rem;
+        color: var(--text-secondary);
+        line-height: 1.25;
+    }
+
+    .storage-modal-overlay {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.72);
+        backdrop-filter: blur(4px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1.25rem;
+        z-index: 9999;
+    }
+
+    .storage-modal-card {
+        width: 100%;
+        max-width: 880px;
+        max-height: 90vh;
+        overflow-y: auto;
+        background: var(--bg-card);
+        border: 1px solid var(--border-color);
+        border-radius: 18px;
+        padding: 1.5rem;
+        display: flex;
+        flex-direction: column;
+        gap: 1.1rem;
+    }
+
+    .sm-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 1rem;
+    }
+
+    .sm-header h2 {
+        margin: 0;
+        font-size: 1.25rem;
+        color: var(--text-primary);
+    }
+
+    .sm-header p {
+        margin: 4px 0 0;
+        font-size: 0.85rem;
+        color: var(--text-secondary);
+    }
+
+    .sm-close {
+        width: 36px;
+        height: 36px;
+        border-radius: 9px;
+        border: 1px solid var(--border-color);
+        background: transparent;
+        color: var(--text-secondary);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+    }
+
+    .sm-close:hover {
+        color: var(--text-primary);
+        background: var(--bg-elevated);
     }
 
     /* Responsividade Tablet / Mobile */

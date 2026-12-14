@@ -76,6 +76,13 @@ const tabInfo: Record<string, { icon: any; label: string }> = {
         box-shadow: 0 2px 10px var(--primary-glow);
     }
 
+    @media (max-width: 1024px) {
+        .floating-dock {
+            bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+            z-index: 850;
+        }
+    }
+
     @media (max-width: 480px) {
         .dock-item {
             padding: 0.5rem 0.8rem;
